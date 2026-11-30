@@ -32,7 +32,7 @@ jobs:
     # staging lacks must fail here, not in a restart loop after deploy.
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgis/postgis:18-3.7-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
