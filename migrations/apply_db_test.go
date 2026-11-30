@@ -16,14 +16,16 @@ import (
 
 // Core applies every migration when it starts and exits if one fails, so a
 // migration the deployed PostgreSQL cannot run puts Core into a restart loop.
-// Staging and CI use the stock postgres image. It ships contrib extensions
-// such as pg_trgm, but not PostGIS or other third-party extensions.
+// Every deployed database and CI must run a postgis/postgis image: the stock
+// postgres image plus PostGIS. Both ship contrib extensions such as pg_trgm;
+// other third-party extensions are not available.
 //
 // Add an extension to deployedExtensions only after every deployed database
 // provides it.
 var (
 	deployedExtensions = map[string]bool{
 		"pg_trgm": true,
+		"postgis": true,
 	}
 	createExtension = regexp.MustCompile(`(?i)\bCREATE\s+EXTENSION\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-z0-9_]+)"?`)
 	sqlLineComment  = regexp.MustCompile(`--[^\n]*`)
