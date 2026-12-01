@@ -67,6 +67,8 @@ func TestApplyReviewedVoucherLabelsDB(t *testing.T) {
 	conn, err := pgx.ConnectConfig(ctx, config)
 	require.NoError(t, err)
 	defer conn.Close(ctx)
+	_, err = conn.Exec(ctx, "CREATE EXTENSION IF NOT EXISTS postgis")
+	require.NoError(t, err)
 	migrator, err := migrate.NewMigrator(ctx, conn, "schema_version")
 	require.NoError(t, err)
 	require.NoError(t, migrator.LoadMigrations(os.DirFS("../../migrations")))
