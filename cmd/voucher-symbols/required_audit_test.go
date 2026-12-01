@@ -41,6 +41,8 @@ func newRequiredAuditDB(t *testing.T) *pgx.Conn {
 	conn, err := pgx.ConnectConfig(t.Context(), config)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close(context.Background())) })
+	_, err = conn.Exec(t.Context(), "CREATE EXTENSION IF NOT EXISTS postgis")
+	require.NoError(t, err)
 
 	migrator, err := migrate.NewMigrator(t.Context(), conn, "schema_version")
 	require.NoError(t, err)

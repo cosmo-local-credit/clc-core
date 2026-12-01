@@ -28,11 +28,11 @@ jobs:
     # a widened visibility predicate, or a facet count that stops matching its own filter
     # would all land green. The service container is what keeps those guarantees real.
     #
-    # Use the same PostgreSQL image as staging. A migration that needs an extension
-    # staging lacks must fail here, not in a restart loop after deploy.
+    # Exercise the PostgreSQL 18/PostGIS migration and query paths. The deployed
+    # database must provide these capabilities before a regional release.
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgis/postgis:18-3.7-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -73,11 +73,14 @@ jobs:
         run: |
           set -euo pipefail
           go test -p 1 ./migrations/ ./internal/store/ ./internal/api/ \
-            -run '^(TestMigrationsApplyToFreshDatabaseDB|TestVoucherSearchRetainsTrigramIndexUnderGenericPlan|TestMarketMapFractionalViewportEndpointDB)$' \
+            -run '^(TestMigrationsApplyToFreshDatabaseDB|TestVoucherSearchRetainsTrigramIndexUnderGenericPlan|TestMarketMapFractionalViewportEndpointDB|TestRegionalAuthorityUpgradeDB|TestRegionalAuthorityDB|TestRegionCoverageUsesSpatialIndex)$' \
             -count=1 -json -timeout 300s | tee /tmp/discovery-tests.jsonl
           jq -e -s '
             any(.[]; .Action == "pass" and .Test == "TestMigrationsApplyToFreshDatabaseDB") and
             any(.[]; .Action == "pass" and .Test == "TestVoucherSearchRetainsTrigramIndexUnderGenericPlan") and
             any(.[]; .Action == "pass" and .Test == "TestMarketMapFractionalViewportEndpointDB") and
+            any(.[]; .Action == "pass" and .Test == "TestRegionalAuthorityUpgradeDB") and
+            any(.[]; .Action == "pass" and .Test == "TestRegionalAuthorityDB") and
+            any(.[]; .Action == "pass" and .Test == "TestRegionCoverageUsesSpatialIndex") and
             all(.[]; .Action != "skip")
           ' /tmp/discovery-tests.jsonl
