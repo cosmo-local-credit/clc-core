@@ -76,10 +76,11 @@ func (a *API) resolveCreditDepth(c *echo.Context, creditablePools bool) (filter 
 	if !ok {
 		return nil, true, handleForbiddenError(c, "creditDepth needs a user session")
 	}
-	if a.creditRouter == nil {
-		return nil, true, respondRouterError(c, router.ErrUnavailable)
+	svc, responseErr := a.routerOrUnavailable(c)
+	if svc == nil {
+		return nil, true, responseErr
 	}
-	ids, held, digest, err := a.creditRouter.CreditSet(c.Request().Context(), wallet, depth)
+	ids, held, digest, err := svc.CreditSet(c.Request().Context(), wallet, depth)
 	if err != nil {
 		return nil, true, respondRouterError(c, err)
 	}

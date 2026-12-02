@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cosmo-local-credit/clc-core/internal/safe"
 	apiresp "github.com/cosmo-local-credit/clc-core/pkg/api"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -28,6 +29,14 @@ func poolOperationTargets(batch apiresp.CaliburBatchedCall) []string {
 		}
 		selector := data[:4]
 		switch {
+		case safe.IsExecTransaction(data):
+			// Malformed execTransaction calls are independently rejected by Safe policy.
+			targets, err := safe.PoolDepositTargets(data)
+			if err == nil {
+				for _, target := range targets {
+					add(target)
+				}
+			}
 		case bytes.Equal(selector, functionSelector("deposit(address,uint256)")),
 			bytes.Equal(selector, poolWithdrawSelector):
 			add(call.To)

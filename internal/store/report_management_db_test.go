@@ -56,7 +56,12 @@ func TestManagedReportDetailProjectionMatchesPublicDetail(t *testing.T) {
 	if !ok {
 		t.Fatalf("get-managed-report has no FROM reports r: %q", queries.GetManagedReport)
 	}
-	if public != managed {
+	// Public reads suppress unapproved Pool links. Managed reads retain them
+	// so an unrelated edit does not silently remove an existing association.
+	const poolPublicationPredicate = " AND p.listing_status = 'approved'"
+	if strings.Count(public, poolPublicationPredicate) != 1 ||
+		strings.Contains(managed, poolPublicationPredicate) ||
+		strings.Replace(public, poolPublicationPredicate, "", 1) != managed {
 		t.Fatalf("detail projections drifted.\npublic:\n%s\n\nmanaged:\n%s", public, managed)
 	}
 }

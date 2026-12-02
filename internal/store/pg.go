@@ -14,6 +14,33 @@ import (
 
 type (
 	Queries struct {
+		SetRegionTrustedAccount           string `query:"set-region-trusted-account"`
+		SetRegionTrustedSafe              string `query:"set-region-trusted-safe"`
+		RemoveRegionTrust                 string `query:"remove-region-trust"`
+		BumpRegionRevision                string `query:"bump-region-revision"`
+		RecordRegionTrustEvent            string `query:"record-region-trust-event"`
+		PoolListingOwner                  string `query:"pool-listing-owner"`
+		CurrentPoolEditVersion            string `query:"current-pool-edit-version"`
+		CurrentPoolEditProposal           string `query:"current-pool-edit-proposal"`
+		ClosePoolEdit                     string `query:"close-pool-edit"`
+		InsertPoolEditReview              string `query:"insert-pool-edit-review"`
+		DecidePoolEdit                    string `query:"decide-pool-edit"`
+		UpdatePoolListingContacts         string `query:"update-pool-listing-contacts"`
+		BumpPoolListingVisibility         string `query:"bump-pool-listing-visibility"`
+		ListingPolicyRegions              string `query:"listing-policy-regions"`
+		InsertListingReview               string `query:"insert-listing-review"`
+		AttachDeployedPoolListing         string `query:"attach-deployed-pool-listing"`
+		PoolListingCurrentReview          string `query:"pool-listing-current-review"`
+		SupersedeListingReview            string `query:"supersede-listing-review"`
+		AttachPoolListingReview           string `query:"attach-pool-listing-review"`
+		PoolListingVisibilityRevision     string `query:"pool-listing-visibility-revision"`
+		ListingActorRole                  string `query:"listing-actor-role"`
+		PoolListingReviewCurrent          string `query:"pool-listing-review-current"`
+		PoolListingReviewerAssigned       string `query:"pool-listing-reviewer-assigned"`
+		PoolListingQueue                  string `query:"pool-listing-queue"`
+		PoolListingOutcomes               string `query:"pool-listing-outcomes"`
+		DecidePoolListing                 string `query:"decide-pool-listing"`
+		ListUnavailablePoolOperations     string `query:"list-unavailable-pool-operations"`
 		RegionalAuthorityLock             string `query:"regional-authority-lock"`
 		RegionalAuthorityLockActor        string `query:"regional-authority-lock-actor"`
 		RegionalAuthorityLockAssignee     string `query:"regional-authority-lock-assignee"`

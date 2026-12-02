@@ -21,6 +21,7 @@ type (
 	}
 
 	DeployPoolRequest struct {
+		ListingPolicyVersion string `json:"listingPolicyVersion,omitempty" validate:"omitempty,len=64"`
 		// max mirrors pools_display_name_valid (migration 032): a name that
 		// deploys must also be settable as a display_name override later.
 		Name     string `json:"name" validate:"required,max=80"`
@@ -340,6 +341,8 @@ type (
 	// Nothing here mirrors SwapPool: name, symbol, decimals and the dependency
 	// addresses all come from the chain and are not editable.
 	UpdatePoolProfileRequest struct {
+		ListingEditVersion   string `json:"listingEditVersion,omitempty" validate:"omitempty,numeric,max=19"`
+		ListingPolicyVersion string `json:"listingPolicyVersion,omitempty" validate:"omitempty,len=64"`
 		// DisplayName is an off-chain override for the deployed SwapPool name.
 		// Omitted preserves the existing override; an empty string clears it and
 		// makes catalog reads fall back to the immutable contract name.

@@ -1,7 +1,7 @@
 # Regional authority rollout
 
-This release restores regions and assignments. Listing policies remain
-Automatic. Deploy Core before CLC App.
+The authority rollout restored regions and assignments with policies set to
+Automatic. Deploy Core before CLC App. Pool approval is an opt-in follow-up.
 
 ## Preflight
 
@@ -56,3 +56,45 @@ recognition and revalidation, and leave regional routes disabled. Regional
 accounts must not gain global authority. If the app has already been
 deployed, revert its regional surfaces first. Preserve schema history and
 regional records. No down migration or manual version change is needed.
+
+## Pool listing approval
+
+Migration 089 stores per-region listing policies and a separate review history.
+Pools are the only reviewable kind in this release. The other four policies
+remain Automatic, and existing Pools retain their current publication state.
+The region API still accepts and returns the legacy Pool-only policy field.
+
+- `POST /api/v2/regions/listing-preview` previews a proposed pin. Use
+  `poolAddress` for an edit, or `owner` for a new listing on behalf of a Safe.
+  Send the returned `listingPolicyVersion` and, for a replacement proposal,
+  `editVersion` as `listingEditVersion`. A stale preview returns
+  `LISTING_POLICY_CHANGED` before committing.
+- `GET /api/v2/listing-reviews?view=queue|outcomes` provides role-scoped work or
+  the submitter's durable decisions. Page with the returned `next` cursor.
+- `GET /api/v2/pools/:address/listing-review` provides the current private
+  review and permitted actions. POST to `/decision`, `/resubmit` (first
+  listings), or `/discard` (edits) using the review ID as the expected version.
+  Only authorized private Pool details include an edit version.
+- A pending deployment appears in neither the queue nor public discovery
+  until confirmation. Confirmation creates a private Pool in the same
+  transaction that attaches the pending review. This does not change
+  on-chain permissions or prevent withdrawals.
+- Deploy Core with all policies Automatic, then deploy the compatible app.
+  Enable Pool approval for Bhutan on staging only after both versions are
+  healthy. Test the unassigned global review, denial and resubmission,
+  scoped review after assignment, and revocation.
+- Each kind has separate new-listing and edit policies. Edits inherit the
+  new-listing policy by default. A move into a different set of regions checks
+  both destination policies. Shared-border reviews go to global staff.
+- A proposed edit leaves the previously approved Pool published and
+  operational. Reviewers compare the published and proposed records.
+  Approval publishes the reviewed version atomically and invalidates map
+  visibility. Changes to the live material fields or owner require a new
+  submission. Contacts and operating settings stay independent.
+- Global staff manage a private trusted-accounts list in each region. The
+  bypass requires an authenticated owner or a fresh verification of the
+  submitting Safe signer. A signer can use their own grant or the Safe's
+  grant. Grant changes and uses are audited. Other authorization is unchanged.
+- Switching to Automatic or changing trust does not release an existing
+  Pending or Denied review. Already published listings remain published.
+  Do not roll an 088-only image back onto a database that has applied 089.

@@ -73,12 +73,40 @@ func (a *API) poolInfoHandler(c *echo.Context) error {
 		}
 		return handlePostgresError(c, err)
 	}
-	if !pool.Active {
+	if !pool.PubliclyListed() {
 		_, callerAddress, callerRole := getUserClaims(c)
 		if !a.callerMayManageRecord(ctx, tx, callerAddress, callerRole, pool.OwnerAddress) {
-			return poolProfileNotFoundError(c)
+			if pool.ListingStatus.Public() {
+				return poolProfileNotFoundError(c)
+			}
+			actor := regionActor(c)
+			role, err := a.store.ListingActorRole(ctx, tx, actor, false)
+			if err != nil {
+				return listingReadError(c, err)
+			}
+			review, err := a.store.CurrentPoolListingReview(ctx, tx, pool.ID)
+			if err != nil {
+				return listingReadError(c, err)
+			}
+			canReview, err := a.store.CanReviewListing(ctx, tx, actor, role, review)
+			if err != nil {
+				return err
+			}
+			if !canReview {
+				return poolProfileNotFoundError(c)
+			}
+			pool.Email, pool.Phone, pool.Website = nil, nil, nil
 		}
 	}
+	version, err := a.visiblePoolEditVersion(c, tx, pool)
+	if err != nil {
+		return listingReadError(c, err)
+	}
+	result := map[string]any{"pool": pool}
+	if version != "" {
+		result["listingEditVersion"] = version
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return handlePostgresError(c, err)
 	}
@@ -86,7 +114,7 @@ func (a *API) poolInfoHandler(c *echo.Context) error {
 	setPrivateNoStore(c)
 	return c.JSON(http.StatusOK, apiresp.OKResponse{
 		Ok: true, Description: "Pool information",
-		Result: map[string]any{"pool": pool},
+		Result: result,
 	})
 }
 

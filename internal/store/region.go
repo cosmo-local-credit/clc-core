@@ -18,6 +18,8 @@ type (
 		SaveRegion(context.Context, pgx.Tx, RegionActor, int64, RegionWrite) (MarketplaceRegion, error)
 		SetRegionAssignment(context.Context, pgx.Tx, RegionActor, int64, string, bool, bool) (MarketplaceRegion, error)
 		RegionsCoveringPoint(context.Context, pgx.Tx, float64, float64) ([]RegionReference, error)
+		CheckRegionAuthority(context.Context, RegionActor) error
+		SetRegionTrust(context.Context, pgx.Tx, RegionActor, int64, RegionTrustChange) (MarketplaceRegion, error)
 	}
 
 	RegionActor struct {
@@ -35,23 +37,43 @@ type (
 		Username *string `json:"username"`
 	}
 
+	TrustedRegionAccount struct {
+		ID       string  `json:"id"`
+		Kind     string  `json:"kind"`
+		Address  string  `json:"address"`
+		Username *string `json:"username"`
+	}
+
+	RegionTrustChange struct {
+		Account      string
+		VerifiedSafe string
+		ChainID      int64
+		RemoveID     int64
+	}
+
 	MarketplaceRegion struct {
 		RegionReference
 
-		CountryCode    *string            `json:"countryCode"`
-		Active         bool               `json:"active"`
-		Revision       int64              `json:"revision"`
-		Boundary       json.RawMessage    `json:"boundary"`
-		PoolApproval   bool               `json:"poolApproval"`
-		AssignedAdmins []RegionAssignment `json:"assignedAdmins"`
+		CountryCode         *string                `json:"countryCode"`
+		Active              bool                   `json:"active"`
+		Revision            int64                  `json:"revision"`
+		Boundary            json.RawMessage        `json:"boundary"`
+		PoolApproval        bool                   `json:"poolApproval"`
+		ListingPolicies     ListingPolicies        `json:"listingPolicies"`
+		ListingEditPolicies ListingEditPolicies    `json:"listingEditPolicies"`
+		TrustedAccounts     []TrustedRegionAccount `json:"trustedAccounts,omitempty"`
+		ReviewableKinds     []ListingKind          `json:"reviewableKinds"`
+		AssignedAdmins      []RegionAssignment     `json:"assignedAdmins"`
 	}
 
 	RegionWrite struct {
-		Name        string
-		CountryCode *string
-		Boundary    json.RawMessage
-		Active      bool
-		Revision    int64
+		Name                string
+		CountryCode         *string
+		Boundary            json.RawMessage
+		Active              bool
+		Revision            int64
+		ListingPolicies     ListingPolicies
+		ListingEditPolicies ListingEditPolicies
 	}
 
 	regionQueryer interface {
@@ -85,7 +107,11 @@ func (pg *Pg) listRegions(ctx context.Context, db regionQueryer, actor RegionAct
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (MarketplaceRegion, error) {
 		var r MarketplaceRegion
-		err := row.Scan(&r.ID, &r.Name, &r.CountryCode, &r.Active, &r.Revision, &r.Boundary, &r.AssignedAdmins)
+		err := row.Scan(&r.ID, &r.Name, &r.CountryCode, &r.Active, &r.Revision, &r.Boundary, &r.ListingPolicies, &r.ListingEditPolicies, &r.AssignedAdmins, &r.TrustedAccounts)
+		r.ListingPolicies = r.ListingPolicies.withDefaults()
+		r.ListingEditPolicies = r.ListingEditPolicies.withDefaults()
+		r.PoolApproval = r.ListingPolicies[ListingPool] == ListingRequiresApproval
+		r.ReviewableKinds = []ListingKind{ListingPool}
 		return r, err
 	})
 }
@@ -159,11 +185,11 @@ func (pg *Pg) SaveRegion(ctx context.Context, tx pgx.Tx, actor RegionActor, id i
 	revision := previousRevision + 1
 	if id == 0 {
 		event = "CREATED"
-		if err := tx.QueryRow(ctx, pg.queries.RegionalInsertRegion, input.Name, input.CountryCode, input.Active, input.Boundary).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, pg.queries.RegionalInsertRegion, input.Name, input.CountryCode, input.Active, input.Boundary, input.ListingPolicies.withDefaults(), input.ListingEditPolicies.withDefaults()).Scan(&id); err != nil {
 			return MarketplaceRegion{}, err
 		}
 	} else {
-		if _, err := tx.Exec(ctx, pg.queries.RegionalUpdateRegion, id, input.Name, input.CountryCode, input.Active, input.Boundary); err != nil {
+		if _, err := tx.Exec(ctx, pg.queries.RegionalUpdateRegion, id, input.Name, input.CountryCode, input.Active, input.Boundary, input.ListingPolicies, input.ListingEditPolicies); err != nil {
 			return MarketplaceRegion{}, err
 		}
 	}

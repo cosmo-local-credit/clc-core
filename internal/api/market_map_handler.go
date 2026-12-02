@@ -183,7 +183,7 @@ func (a *API) marketMapHandler(c *echo.Context) error {
 		return respondCatalogSearchError(c, err)
 	}
 	key := marketMapKey(search, kinds, zoom)
-	return serveMarketMap(a, c, key, search, func(ctx context.Context, tx pgx.Tx, filter store.CatalogFilter) (store.MarketMapResult, error) {
+	return serveMarketMap(a, c, key, search, kinds, func(ctx context.Context, tx pgx.Tx, filter store.CatalogFilter) (store.MarketMapResult, error) {
 		result, err := a.store.ListMarketMap(ctx, tx, filter, kinds, zoom, search.facets)
 		if err != nil {
 			return store.MarketMapResult{}, err
@@ -219,7 +219,7 @@ func (a *API) marketMapPointsHandler(c *echo.Context) error {
 		return respondCatalogSearchError(c, err)
 	}
 	search.filter.Bounds = nil
-	return serveMarketMap(a, c, marketMapPointsKey(search, kinds), search, func(ctx context.Context, tx pgx.Tx, filter store.CatalogFilter) (store.MarketMapPoints, error) {
+	return serveMarketMap(a, c, marketMapPointsKey(search, kinds), search, kinds, func(ctx context.Context, tx pgx.Tx, filter store.CatalogFilter) (store.MarketMapPoints, error) {
 		return a.store.ListMarketMapPoints(ctx, tx, filter, kinds)
 	}, func(result store.MarketMapPoints) map[string]any {
 		return map[string]any{"points": result.Points, "truncated": result.Truncated}
@@ -241,7 +241,7 @@ func (a *API) marketMapFacetsHandler(c *echo.Context) error {
 	if err != nil {
 		return respondCatalogSearchError(c, err)
 	}
-	return serveMarketMap(a, c, marketMapFacetsKey(search, kinds), search, func(ctx context.Context, tx pgx.Tx, filter store.CatalogFilter) (store.MarketMapFacets, error) {
+	return serveMarketMap(a, c, marketMapFacetsKey(search, kinds), search, kinds, func(ctx context.Context, tx pgx.Tx, filter store.CatalogFilter) (store.MarketMapFacets, error) {
 		result := store.MarketMapFacets{PostVoucherFacets: []store.VoucherFacet{}, PostPoolFacets: []store.PoolFacet{}}
 		var err error
 		result.TagFacets, err = a.store.ListMarketMapTagFacets(ctx, tx, filter, kinds)
@@ -268,9 +268,23 @@ func serveMarketMap[T any](
 	c *echo.Context,
 	key string,
 	search catalogSearchRequest,
+	kinds []string,
 	read func(context.Context, pgx.Tx, store.CatalogFilter) (T, error),
 	body func(T) map[string]any,
 ) error {
+	if slices.Contains(kinds, "pool") || slices.Contains(kinds, "post") ||
+		slices.Contains(kinds, "catalog") || len(search.creditablePoolRefs) > 0 || search.credit != nil {
+		// The revision committed with visibility changes isolates every API
+		// instance and also stops an old in-flight fill from becoming current.
+		revision, err := a.store.PoolListingVisibilityRevision(c.Request().Context())
+		if err != nil {
+			return handlePostgresError(c, err)
+		}
+		key += ":" + strconv.FormatInt(revision, 10)
+		if c.Response().Header().Get("Cache-Control") != "private, no-store" {
+			c.Response().Header().Set("Cache-Control", "public, no-cache, must-revalidate")
+		}
+	}
 	if cached, ok := a.marketMapCache.get(key); ok {
 		if result, ok := cached.(T); ok {
 			return respondMarketMap(c, body(result))
@@ -451,7 +465,7 @@ func respondMarketMap(c *echo.Context, result map[string]any) error {
 	header := c.Response().Header()
 	// A creditDepth answer is the caller's own reachable set: it must never
 	// be stored by a shared cache.
-	if header.Get("Cache-Control") != "private, no-store" {
+	if header.Get("Cache-Control") == "" {
 		header.Set("Cache-Control", "public, max-age=15, stale-while-revalidate=60")
 	}
 	header.Add("Vary", "Origin")
