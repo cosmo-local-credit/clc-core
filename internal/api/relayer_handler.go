@@ -499,7 +499,7 @@ func (a *API) relayHandler(c *echo.Context) error {
 	}
 
 	if err := a.store.CheckPoolOperationsAllowed(ctx, tx, a.chainID, poolOperationTargets(req.SignedBatch.BatchedCall)); err != nil {
-		if errors.Is(err, store.ErrRetiredPool) {
+		if errors.Is(err, store.ErrRetiredPool) || errors.Is(err, store.ErrUnlistedPool) {
 			return handleConflictError(c, err.Error())
 		}
 		return handlePostgresError(c, err)
@@ -582,7 +582,7 @@ func (a *API) relayPreviewHandler(c *echo.Context) error {
 		}
 		defer tx.Rollback(ctx)
 		if err := a.store.CheckPoolOperationsAllowed(ctx, tx, a.chainID, targets); err != nil {
-			if errors.Is(err, store.ErrRetiredPool) {
+			if errors.Is(err, store.ErrRetiredPool) || errors.Is(err, store.ErrUnlistedPool) {
 				return handleConflictError(c, err.Error())
 			}
 			return handlePostgresError(c, err)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -103,6 +104,14 @@ func respondRouterError(c *echo.Context, err error) error {
 func (a *API) routerOrUnavailable(c *echo.Context) (*router.Service, error) {
 	if a.creditRouter == nil {
 		return nil, respondRouterError(c, router.ErrUnavailable)
+	}
+	ctx := c.Request().Context()
+	revision, err := a.store.PoolListingVisibilityRevision(ctx)
+	if err != nil {
+		return nil, handlePostgresError(c, err)
+	}
+	if err := a.creditRouter.RefreshListingVisibility(ctx, revision); err != nil {
+		return nil, handlePostgresError(c, err)
 	}
 	return a.creditRouter, nil
 }
@@ -295,11 +304,31 @@ func (a *API) creditRoutesHandler(c *echo.Context) error {
 		return respondRouterError(c, err)
 	}
 	snap := view.Snap
+	var candidates []string
+	for _, g := range view.Groups {
+		for _, r := range g.Routes {
+			for _, leg := range r.Route {
+				candidates = append(candidates, strings.ToLower(snap.Pools[leg.Pool].Addr.Hex()))
+			}
+		}
+	}
+	for _, fp := range view.Fallback {
+		candidates = append(candidates, strings.ToLower(snap.Pools[fp.Pool].Addr.Hex()))
+	}
+	blocked, err := a.store.UnavailablePoolOperations(c.Request().Context(), a.chainID, candidates)
+	if err != nil {
+		return handlePostgresError(c, err)
+	}
 	targetToken := snap.Tokens[view.Target]
 	inputs := make([]map[string]any, 0, len(view.Groups))
 	for _, g := range view.Groups {
 		routes := make([]map[string]any, 0, len(g.Routes))
 		for _, r := range g.Routes {
+			if slices.ContainsFunc(r.Route, func(leg router.Leg) bool {
+				return blocked[strings.ToLower(snap.Pools[leg.Pool].Addr.Hex())]
+			}) {
+				continue
+			}
 			routes = append(routes, routeJSON(snap, r))
 		}
 		inputs = append(inputs, map[string]any{
@@ -311,6 +340,9 @@ func (a *API) creditRoutesHandler(c *echo.Context) error {
 	}
 	fallback := make([]map[string]any, 0, len(view.Fallback))
 	for _, fp := range view.Fallback {
+		if blocked[strings.ToLower(snap.Pools[fp.Pool].Addr.Hex())] {
+			continue
+		}
 		accepts := make([]string, 0, len(fp.Accepts))
 		for _, t := range fp.Accepts {
 			accepts = append(accepts, snap.Tokens[t].Address.Hex())
@@ -372,6 +404,18 @@ func (a *API) creditQuoteHandler(c *echo.Context) error {
 	}
 	if req.KeyHash != "" {
 		quoteReq.KeyHash = common.HexToHash(req.KeyHash)
+	}
+
+	targets := make([]string, 0, len(quoteReq.Hops))
+	for _, hop := range quoteReq.Hops {
+		targets = append(targets, strings.ToLower(hop.Pool.Hex()))
+	}
+	blocked, err := a.store.UnavailablePoolOperations(c.Request().Context(), a.chainID, targets)
+	if err != nil {
+		return handlePostgresError(c, err)
+	}
+	if len(blocked) != 0 {
+		return handleConflictError(c, "A pool is no longer available for swaps. Refresh your routes.")
 	}
 
 	q, err := svc.Quote(c.Request().Context(), wallet, quoteReq)

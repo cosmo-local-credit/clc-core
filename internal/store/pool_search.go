@@ -55,7 +55,7 @@ func poolTextMatchesCTE(args *sqlArgs, filter CatalogFilter) string {
 	return `pool_text_matches AS MATERIALIZED (
     SELECT search_pool.id
     FROM pools search_pool
-    WHERE search_pool.active AND ` + poolMatch + `
+    WHERE search_pool.active AND search_pool.listing_status = 'approved' AND ` + poolMatch + `
     UNION
     SELECT search_token.pool_id AS id
     FROM vouchers search_voucher
@@ -63,7 +63,7 @@ func poolTextMatchesCTE(args *sqlArgs, filter CatalogFilter) string {
         ON search_token.voucher_id = search_voucher.id
         AND search_token.is_allowed
     WHERE search_voucher.active
-        AND EXISTS (SELECT 1 FROM pools matched_pool WHERE matched_pool.id = search_token.pool_id AND matched_pool.active)
+        AND EXISTS (SELECT 1 FROM pools matched_pool WHERE matched_pool.id = search_token.pool_id AND matched_pool.active AND matched_pool.listing_status = 'approved')
         AND ` + voucherMatch + `
 )`
 }
@@ -85,7 +85,7 @@ func composePoolPage(filter CatalogFilter, page CatalogPage, cursor, limit uint6
 			"    SELECT p.id\n" +
 			"    FROM pools p" +
 			whereClause(
-				"p.active",
+				poolPublicPredicate("p"),
 				assetOwnerPredicate(args, "p", filter),
 				catalogBoundsPredicate(args, filter.Bounds, "p.geo_lat", "p.geo_lng"),
 				nearbyPredicate(args, filter.Nearby, "p.geo_lat", "p.geo_lng"),
@@ -107,7 +107,7 @@ func composePoolPage(filter CatalogFilter, page CatalogPage, cursor, limit uint6
 			"    FROM pool_text_matches text_match\n" +
 			"    INNER JOIN pools p ON p.id = text_match.id" +
 			whereClause(
-				"p.active",
+				poolPublicPredicate("p"),
 				assetOwnerPredicate(args, "p", filter),
 				catalogBoundsPredicate(args, filter.Bounds, "p.geo_lat", "p.geo_lng"),
 				nearbyPredicate(args, filter.Nearby, "p.geo_lat", "p.geo_lng"),
@@ -146,7 +146,7 @@ func composePoolTagCounts(filter CatalogFilter) composed {
     SELECT p.id
 ` + from +
 		whereClause(
-			"p.active",
+			poolPublicPredicate("p"),
 			assetOwnerPredicate(args, "p", filter),
 			catalogBoundsPredicate(args, filter.Bounds, "p.geo_lat", "p.geo_lng"),
 			nearbyPredicate(args, filter.Nearby, "p.geo_lat", "p.geo_lng"),
@@ -208,7 +208,7 @@ func composePoolVoucherCounts(filter CatalogFilter) composed {
     SELECT p.id
 ` + from +
 		whereClause(
-			"p.active",
+			poolPublicPredicate("p"),
 			assetOwnerPredicate(args, "p", filter),
 			catalogBoundsPredicate(args, filter.Bounds, "p.geo_lat", "p.geo_lng"),
 			nearbyPredicate(args, filter.Nearby, "p.geo_lat", "p.geo_lng"),
@@ -279,4 +279,10 @@ func (pg *Pg) ListPoolVoucherFacets(
 		return nil, err
 	}
 	return facets, nil
+}
+
+// poolPublicPredicate is used in both result and facet queries. The existing
+// active predicate remains available to the planner's spatial partial indexes.
+func poolPublicPredicate(alias string) string {
+	return alias + ".active AND " + alias + ".listing_status = 'approved'"
 }

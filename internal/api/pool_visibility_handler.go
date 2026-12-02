@@ -119,11 +119,19 @@ func (a *API) managedPoolByAddress(c *echo.Context, ownerOnly bool) error {
 			return poolProfileNotFoundError(c)
 		}
 	}
+	version, err := a.visiblePoolEditVersion(c, tx, pool)
+	if err != nil {
+		return listingReadError(c, err)
+	}
+	result := map[string]any{"pool": pool}
+	if version != "" {
+		result["listingEditVersion"] = version
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return handlePostgresError(c, err)
 	}
 	c.Response().Header().Set("Cache-Control", "no-store")
-	return c.JSON(http.StatusOK, apiresp.OKResponse{Ok: true, Description: "Pool", Result: map[string]any{"pool": pool}})
+	return c.JSON(http.StatusOK, apiresp.OKResponse{Ok: true, Description: "Pool", Result: result})
 }
 
 func (a *API) ownerPoolVouchersListHandler(c *echo.Context) error {

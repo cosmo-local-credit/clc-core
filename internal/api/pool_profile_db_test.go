@@ -106,8 +106,8 @@ func TestPoolOwnerCanEditTheWholeProfileWithoutTouchingChainFacts(t *testing.T) 
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 body=%s", res.Code, res.Body.String())
 	}
-	if cacheControl := res.Header().Get("Cache-Control"); cacheControl != "no-store" {
-		t.Errorf("Cache-Control = %q, want no-store", cacheControl)
+	if cacheControl := res.Header().Get("Cache-Control"); cacheControl != "private, no-store" {
+		t.Errorf("Cache-Control = %q, want private, no-store", cacheControl)
 	}
 
 	pool, ok := result["pool"].(map[string]any)

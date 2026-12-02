@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -96,11 +97,26 @@ func (a *API) deployPoolHandler(c *echo.Context) error {
 
 	ctx := c.Request().Context()
 
+	identity := a.poolListingIdentity(c, req.Owner, req.GeoLat, req.GeoLng)
 	tx, err := a.store.Pool().Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
+
+	if err := a.store.LockListingPolicy(ctx, tx); err != nil {
+		return err
+	}
+	preview, err := a.store.PreviewPoolListingFor(ctx, tx, req.GeoLat, req.GeoLng, identity, nil)
+	if errors.Is(err, store.ErrListingPin) {
+		return invalidRegionRequest(c, err.Error())
+	}
+	if err != nil {
+		return err
+	}
+	if !listingPreviewMatches(preview, req.ListingPolicyVersion) {
+		return listingPreviewConflict(c, preview)
+	}
 
 	// Give an early conflict response; the atomic reservation below also
 	// protects against concurrent requests claiming the same recipient name.
@@ -219,6 +235,16 @@ func (a *API) deployPoolHandler(c *echo.Context) error {
 		args.QuoterImplAddress = quoterPC.ImplementationAddress
 	}
 
+	listingStatus := store.ListingApproved
+	if preview.Policy == store.ListingRequiresApproval {
+		if err := a.store.RecordPoolDeploymentReview(ctx, tx, trackingID, callerUserID, preview); err != nil {
+			return err
+		}
+		listingStatus = store.ListingPending
+	}
+	if handled, err := a.recordPoolListingTrust(c, tx, identity.Actor, preview, trackingID); handled || err != nil {
+		return err
+	}
 	_, err = a.queueClient.InsertTx(ctx, tx, args, &river.InsertOpts{MaxAttempts: 1})
 	if err != nil {
 		return handlePostgresError(c, err)
@@ -243,7 +269,8 @@ func (a *API) deployPoolHandler(c *echo.Context) error {
 		Ok:          true,
 		Description: "Pool deploy request accepted",
 		Result: map[string]any{
-			"trackingId": trackingID,
+			"trackingId":    trackingID,
+			"listingStatus": listingStatus,
 		},
 	})
 }

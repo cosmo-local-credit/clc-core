@@ -561,14 +561,17 @@ func (a *API) adminUpdatePoolProfileHandler(c *echo.Context) error {
 	}
 
 	ctx := c.Request().Context()
-
+	identity, err := a.poolProfileListingIdentity(c, address, req.GeoLat, req.GeoLng)
+	if err != nil {
+		return listingReadError(c, err)
+	}
 	tx, err := a.store.Pool().Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 
-	pool, handled, err := a.savePoolProfile(c, ctx, tx, address, req)
+	pool, editVersion, handled, err := a.savePoolProfile(c, ctx, tx, address, req, identity)
 	if handled || err != nil {
 		return err
 	}
@@ -577,7 +580,7 @@ func (a *API) adminUpdatePoolProfileHandler(c *echo.Context) error {
 		return err
 	}
 
-	return respondPoolProfile(c, pool)
+	return respondPoolProfile(c, pool, editVersion)
 }
 
 // adminUpdateVoucherProfileHandler lets an administrator correct a voucher's

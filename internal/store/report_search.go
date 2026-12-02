@@ -55,7 +55,7 @@ const (
             'name', COALESCE(p.display_name, p.name), 'symbol', p.symbol
         ) ORDER BY p.id)
         FROM report_pools rp
-        INNER JOIN pools p ON p.id = rp.pool_id
+        INNER JOIN pools p ON p.id = rp.pool_id AND p.listing_status = 'approved'
         WHERE rp.report_id = r.id
     ), '[]'::JSONB) AS pools`
 
@@ -478,7 +478,7 @@ func composeReportPoolCounts(filter CatalogFilter) composed {
 SELECT p.id, p.chain_id, p.address, COALESCE(p.display_name, p.name) AS name, p.symbol,
     COUNT(DISTINCT relationships.report_id) AS match_count
 FROM relationships
-INNER JOIN pools p ON p.id = relationships.pool_id
+INNER JOIN pools p ON p.id = relationships.pool_id AND p.listing_status = 'approved'
 GROUP BY p.id, p.display_name, p.chain_id, p.address, p.name, p.symbol
 ORDER BY lower(COALESCE(p.display_name, p.name)), p.id;`
 	return composed{sql: sql, args: args.values}

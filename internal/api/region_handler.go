@@ -16,12 +16,14 @@ import (
 
 type (
 	regionWriteRequest struct {
-		Name         string          `json:"name"`
-		CountryCode  *string         `json:"countryCode"`
-		Active       bool            `json:"active"`
-		Revision     int64           `json:"revision"`
-		Boundary     json.RawMessage `json:"boundary"`
-		PoolApproval bool            `json:"poolApproval"`
+		Name                string                    `json:"name"`
+		CountryCode         *string                   `json:"countryCode"`
+		Active              bool                      `json:"active"`
+		Revision            int64                     `json:"revision"`
+		Boundary            json.RawMessage           `json:"boundary"`
+		PoolApproval        *bool                     `json:"poolApproval"`
+		ListingPolicies     store.ListingPolicies     `json:"listingPolicies"`
+		ListingEditPolicies store.ListingEditPolicies `json:"listingEditPolicies"`
 	}
 )
 
@@ -139,8 +141,30 @@ func (a *API) writeAdminRegion(c *echo.Context, id int64) error {
 	if (id > 0 && req.Revision < 1) || (id == 0 && req.Revision != 0) {
 		return invalidRegionRequest(c, "a current revision is required when updating an existing region")
 	}
-	if req.PoolApproval {
-		return handleConflictError(c, "regional listing approval is not available")
+	if req.PoolApproval != nil {
+		if req.ListingPolicies == nil {
+			req.ListingPolicies = make(store.ListingPolicies)
+		}
+		poolPolicy := store.ListingAutomatic
+		if *req.PoolApproval {
+			poolPolicy = store.ListingRequiresApproval
+		}
+		if supplied, ok := req.ListingPolicies[store.ListingPool]; ok && supplied != poolPolicy {
+			return invalidRegionRequest(c, "poolApproval conflicts with listingPolicies.pool")
+		}
+		req.ListingPolicies[store.ListingPool] = poolPolicy
+	}
+	if err := req.ListingPolicies.Validate(); err != nil {
+		if errors.Is(err, store.ErrListingKindUnavailable) {
+			return handleConflictError(c, err.Error())
+		}
+		return invalidRegionRequest(c, err.Error())
+	}
+	if err := req.ListingEditPolicies.Validate(); err != nil {
+		if errors.Is(err, store.ErrListingKindUnavailable) {
+			return handleConflictError(c, err.Error())
+		}
+		return invalidRegionRequest(c, err.Error())
 	}
 	if req.CountryCode != nil {
 		code := strings.ToUpper(strings.TrimSpace(*req.CountryCode))
@@ -164,7 +188,7 @@ func (a *API) writeAdminRegion(c *echo.Context, id int64) error {
 	}
 	defer tx.Rollback(ctx)
 	region, err := a.store.SaveRegion(ctx, tx, regionActor(c), id, store.RegionWrite{
-		Name: req.Name, CountryCode: req.CountryCode, Active: req.Active, Revision: req.Revision, Boundary: req.Boundary,
+		Name: req.Name, CountryCode: req.CountryCode, Active: req.Active, Revision: req.Revision, Boundary: req.Boundary, ListingPolicies: req.ListingPolicies, ListingEditPolicies: req.ListingEditPolicies,
 	})
 	if err != nil {
 		return regionResponseError(c, err)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,6 +98,35 @@ func sigs(n int) []byte { return bytes.Repeat([]byte{0xab}, 65*n) }
 
 func execCall(data []byte) []Call {
 	return []Call{{To: safeAddr, Value: big.NewInt(0), Data: data}}
+}
+
+func TestPoolDepositTargetsPreservesSafeWithdrawalRecovery(t *testing.T) {
+	zero := big.NewInt(0)
+	withdraw := selector("withdrawLiquidity(address,address,uint256)")
+	payout := append(withdraw[:], common.LeftPadBytes(holder.Bytes(), 32)...)
+	payout = append(payout, common.LeftPadBytes(strangerAddr.Bytes(), 32)...)
+	payout = append(payout, common.LeftPadBytes(big.NewInt(5).Bytes(), 32)...)
+	original := selector("withdraw(address)")
+	legacy := append(original[:], common.LeftPadBytes(holder.Bytes(), 32)...)
+
+	for _, test := range []struct {
+		name string
+		exec []byte
+		want []string
+	}{
+		{"single recovery to Safe", encodeExec(t, assetAddr, zero, legacy, 0, zero, sigs(2)), nil},
+		{"explicit payout", encodeExec(t, assetAddr, zero, payout, 0, zero, sigs(2)), []string{strings.ToLower(strangerAddr.Hex())}},
+		{"batched payout", encodeExec(t, multiSendAt, zero, encodeMultiSend(t,
+			packSub(0, assetAddr, zero, legacy), packSub(0, assetAddr, zero, payout)), 1, zero, sigs(2)),
+			[]string{strings.ToLower(strangerAddr.Hex())}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := PoolDepositTargets(test.exec)
+			if err != nil || !slices.Equal(test.want, got) {
+				t.Fatalf("got %v, %v; want %v and no error", got, err, test.want)
+			}
+		})
+	}
 }
 
 func TestCheckIgnoresBatchesWithoutASafe(t *testing.T) {
