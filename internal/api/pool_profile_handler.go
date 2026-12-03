@@ -33,7 +33,7 @@ func (a *API) updatePoolProfileHandler(c *echo.Context) error {
 	if err != nil {
 		return listingReadError(c, err)
 	}
-	tx, err := a.store.Pool().Begin(ctx)
+	tx, err := a.beginListingWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -47,8 +47,13 @@ func (a *API) updatePoolProfileHandler(c *echo.Context) error {
 		return handlePostgresError(c, err)
 	}
 	if !a.callerMayManageRecord(ctx, tx, callerAddress, callerRole, pool.OwnerAddress) {
-		return handleForbiddenError(c,
-			"only the pool owner or an administrator may change this pool's details")
+		allowed, err := a.mayManageRegionalLocation(c, tx, store.ListingPool, address, req.GeoLat, req.GeoLng, true)
+		if err != nil {
+			return regionalResourceError(c, err)
+		}
+		if !allowed {
+			return handleForbiddenError(c, "only the pool owner or an authorized administrator may change its details")
+		}
 	}
 
 	saved, editVersion, handled, err := a.savePoolProfile(c, ctx, tx, address, req, identity)

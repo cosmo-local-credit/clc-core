@@ -322,6 +322,12 @@ func New(o APIOpts) *API {
 	apiGroup.Use(a.revalidatePrivilegedRole())
 	apiGroup.Use(a.enforceRecoveryAccess())
 	apiGroup.GET("/regions/me", a.myRegions, a.requireUserAuth())
+	apiGroup.GET("/regions/me/overlay", a.myRegionOverlays, a.requireUserAuth())
+	apiGroup.GET("/listing-resources/retired", a.regionalRetiredResources, a.requireUserAuth())
+	apiGroup.GET("/listing-resources/:kind/:address", a.regionalResourceHandler(""), a.requireUserAuth())
+	for _, action := range []string{"decision", "retire", "restore", "discard", "resubmit"} {
+		apiGroup.POST("/listing-resources/:kind/:address/"+action, a.regionalResourceHandler(action), a.requireUserAuth())
+	}
 	apiGroup.POST("/regions/listing-preview", a.poolListingPreviewHandler, a.requireUserAuth())
 	apiGroup.GET("/listing-reviews", a.listingReviewsHandler, a.requireUserAuth())
 	apiGroup.GET("/pools/:address/listing-review", a.poolListingReviewHandler, a.requireUserAuth())
@@ -345,6 +351,7 @@ func New(o APIOpts) *API {
 	apiGroup.POST("/pools/:address/reviews/:id/flag", a.poolReviewFlagHandler, a.requireUserAuth())
 	apiGroup.POST("/catalogs", a.curatedCatalogSaveHandler, a.requireUserAuth())
 	apiGroup.PUT("/catalogs/:id", a.curatedCatalogSaveHandler, a.requireUserAuth())
+	apiGroup.GET("/catalogs/:id/edit", a.curatedCatalogEditHandler, a.requireUserAuth())
 	apiGroup.DELETE("/catalogs/:id", a.curatedCatalogDeleteHandler, a.requireUserAuth())
 	apiGroup.GET("/catalogs/:id/membership", a.curatedMembershipHandler, a.requireUserAuth())
 	apiGroup.PUT("/catalogs/:id/pools/:poolId", a.curatedMembershipHandler, a.requireUserAuth())

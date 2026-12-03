@@ -61,7 +61,9 @@ func (a *API) curatedResponse(c *echo.Context, run func(pgx.Tx) (map[string]any,
 	if err = tx.Commit(ctx); err != nil {
 		return handlePostgresError(c, err)
 	}
-	c.Response().Header().Set("Cache-Control", "no-store")
+	if c.Response().Header().Get("Cache-Control") == "" {
+		setPrivateNoStore(c)
+	}
 	return c.JSON(http.StatusOK, apiresp.OKResponse{Ok: true, Result: result})
 }
 
@@ -159,17 +161,41 @@ func (a *API) requireCuratedOwner(c *echo.Context, tx pgx.Tx, id uint64) error {
 	return nil
 }
 
-func (a *API) requireCuratedEditor(c *echo.Context, tx pgx.Tx, id uint64) error {
-	owner, err := a.store.LockCuratedCatalog(c.Request().Context(), tx, id)
-	if err != nil {
-		return err
-	}
-	caller, _, role := getUserClaims(c)
-	if caller == owner || store.IsAdministrativeRole(role) {
+func (a *API) requireCuratedEditor(c *echo.Context, tx pgx.Tx, resource store.RegionalResource, lat, lng *float64, write bool) error {
+	_, address, role := getUserClaims(c)
+	if strings.EqualFold(address, listingOwner(resource.Owner)) || store.IsAdministrativeRole(role) {
 		return nil
 	}
-	return errCuratedEditor
+	allowed, err := a.mayManageRegionalLocation(c, tx, store.ListingCatalog, resource.Ref, lat, lng, write)
+	if err != nil && !errors.Is(err, errRegionalEditScope) {
+		return err
+	}
+	if !allowed {
+		return errCuratedEditor
+	}
+	return nil
 }
+
+func (a *API) curatedCatalogEditHandler(c *echo.Context) error {
+	setPrivateNoStore(c)
+	id, err := curatedID(c.Param("id"))
+	if err != nil {
+		return respondCatalogSearchError(c, err)
+	}
+	return a.curatedResponse(c, func(tx pgx.Tx) (map[string]any, error) {
+		ctx := c.Request().Context()
+		resource, err := a.store.RegionalResource(ctx, tx, store.ListingCatalog, strconv.FormatUint(id, 10), a.chainID, false)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.requireCuratedEditor(c, tx, resource, nil, nil, false); err != nil {
+			return nil, err
+		}
+		row, err := a.store.GetCuratedCatalog(ctx, tx, id)
+		return map[string]any{"catalog": row, "listingStatus": resource.Status}, err
+	})
+}
+
 func (a *API) curatedCatalogListHandler(c *echo.Context) error {
 	size, err := curatedPageSize(c)
 	if err != nil {
@@ -282,7 +308,7 @@ func (a *API) curatedCatalogDetailHandler(c *echo.Context) error {
 		return respondCatalogSearchError(c, err)
 	}
 	return a.curatedResponse(c, func(tx pgx.Tx) (map[string]any, error) {
-		row, err := a.store.GetCuratedCatalog(c.Request().Context(), tx, id)
+		row, err := a.store.GetPublicCuratedCatalog(c.Request().Context(), tx, id)
 		return map[string]any{"catalog": row}, err
 	})
 }
@@ -304,10 +330,21 @@ func (a *API) curatedCatalogSaveHandler(c *echo.Context) error {
 	}
 	err = a.curatedResponse(c, func(tx pgx.Tx) (map[string]any, error) {
 		ctx := c.Request().Context()
+		if err := a.store.LockListingPolicy(ctx, tx); err != nil {
+			return nil, err
+		}
+		var resource store.RegionalResource
+		var editVersion string
+		listingStatus := store.ListingApproved
 		if id != 0 {
-			if err = a.requireCuratedEditor(c, tx, id); err != nil {
+			resource, err = a.store.RegionalResource(ctx, tx, store.ListingCatalog, strconv.FormatUint(id, 10), a.chainID, true)
+			if err != nil {
 				return nil, err
 			}
+			if err := a.requireCuratedEditor(c, tx, resource, write.GeoLat, write.GeoLng, true); err != nil {
+				return nil, err
+			}
+			listingStatus = resource.Status
 		}
 		tags, handled, tagErr := a.ensureTokenTags(c, tx, write.Tags)
 		if handled {
@@ -324,17 +361,30 @@ func (a *API) curatedCatalogSaveHandler(c *echo.Context) error {
 				}
 			}
 			id, err = a.store.CreateCuratedCatalog(ctx, tx, owner, write)
+			if err != nil {
+				return nil, err
+			}
+			if err = a.store.ReplaceCuratedCatalogTags(ctx, tx, id, tags); err != nil {
+				return nil, err
+			}
+			listingStatus, err = a.beginRegionalResourceListing(c, tx, store.ListingCatalog, id, strconv.FormatUint(id, 10), write.GeoLat, write.GeoLng)
 		} else {
-			err = a.store.UpdateCuratedCatalog(ctx, tx, id, write)
+			write.Tags = tags
+			editVersion, handled, err = a.saveRegionalEdit(c, tx, resource,
+				regionalEditPayload{Catalog: &write}, write.ListingEditVersion)
+			if handled && err == nil {
+				return nil, errCuratedHandled
+			}
 		}
 		if err != nil {
 			return nil, err
 		}
-		if err = a.store.ReplaceCuratedCatalogTags(ctx, tx, id, tags); err != nil {
-			return nil, err
-		}
 		row, readErr := a.store.GetCuratedCatalog(ctx, tx, id)
-		return map[string]any{"catalog": row}, readErr
+		result := map[string]any{"catalog": row, "listingStatus": listingStatus}
+		if editVersion != "" {
+			result["submittedEditVersion"] = editVersion
+		}
+		return result, readErr
 	})
 	if err == nil {
 		a.marketMapCache.clear()
@@ -379,7 +429,7 @@ func (a *API) curatedMembersHandler(c *echo.Context) error {
 	}
 	return a.curatedResponse(c, func(tx pgx.Tx) (map[string]any, error) {
 		ctx := c.Request().Context()
-		if _, readErr := a.store.GetCuratedCatalog(ctx, tx, id); readErr != nil {
+		if _, readErr := a.store.GetPublicCuratedCatalog(ctx, tx, id); readErr != nil {
 			return nil, readErr
 		}
 		rows, readErr := a.store.ListCuratedMembers(ctx, tx, id, voucher, cursor.ID, size+1)
@@ -418,17 +468,37 @@ func (a *API) curatedMembershipHandler(c *echo.Context) error {
 		return respondCatalogSearchError(c, err)
 	}
 	err = a.curatedResponse(c, func(tx pgx.Tx) (map[string]any, error) {
-		if ownerErr := a.requireCuratedEditor(c, tx, id); ownerErr != nil {
-			return nil, ownerErr
-		}
 		ctx := c.Request().Context()
-		if c.Request().Method != http.MethodGet {
-			if writeErr := a.store.SetCuratedMembership(ctx, tx, id, voucher, resource, c.Request().Method == http.MethodPut); writeErr != nil {
-				return nil, writeErr
+		write := c.Request().Method != http.MethodGet
+		if write {
+			if err := a.store.LockListingPolicy(ctx, tx); err != nil {
+				return nil, err
 			}
 		}
-		added, readErr := a.store.CuratedMembership(ctx, tx, id, voucher, resource)
-		return map[string]any{"added": added}, readErr
+		catalog, err := a.store.RegionalResource(ctx, tx, store.ListingCatalog, strconv.FormatUint(id, 10), a.chainID, write)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.requireCuratedEditor(c, tx, catalog, catalog.Lat, catalog.Lng, write); err != nil {
+			return nil, err
+		}
+		if write {
+			version, handled, err := a.saveRegionalEdit(c, tx, catalog,
+				regionalEditPayload{Membership: &regionalMembershipEdit{ID: resource, Voucher: voucher, Added: c.Request().Method == http.MethodPut}},
+				c.QueryParam("listingEditVersion"))
+			if handled && err == nil {
+				return nil, errCuratedHandled
+			}
+			if err != nil {
+				return nil, err
+			}
+			if version != "" {
+				added, err := a.store.CuratedMembership(ctx, tx, id, voucher, resource)
+				return map[string]any{"added": added, "submittedEditVersion": version}, err
+			}
+		}
+		added, err := a.store.CuratedMembership(ctx, tx, id, voucher, resource)
+		return map[string]any{"added": added}, err
 	})
 	if err == nil && c.Request().Method != http.MethodGet {
 		a.marketMapCache.clear()

@@ -49,7 +49,7 @@ func TestMarketMapFractionalViewportEndpointDB(t *testing.T) {
 		res := httptest.NewRecorder()
 		a.router.ServeHTTP(res, req)
 		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
-		require.Equal(t, "public, max-age=15, stale-while-revalidate=60", res.Header().Get("Cache-Control"))
+		require.Equal(t, "public, no-cache, must-revalidate", res.Header().Get("Cache-Control"))
 		require.Empty(t, res.Header().Values("Set-Cookie"))
 		var envelope struct {
 			OK     bool `json:"ok"`
@@ -217,7 +217,7 @@ func TestMarketMapPointsEndpointIgnoresViewportDB(t *testing.T) {
 		res := httptest.NewRecorder()
 		a.router.ServeHTTP(res, req)
 		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
-		require.Equal(t, "public, max-age=15, stale-while-revalidate=60", res.Header().Get("Cache-Control"))
+		require.Equal(t, "public, no-cache, must-revalidate", res.Header().Get("Cache-Control"))
 		require.Empty(t, res.Header().Values("Set-Cookie"))
 		var envelope pointsEnvelope
 		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &envelope))

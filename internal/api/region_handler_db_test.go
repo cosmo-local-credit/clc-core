@@ -69,7 +69,7 @@ func TestRegionalAuthorityDB(t *testing.T) {
 	}
 	require.Empty(t, request(userToken, http.MethodGet, myRegions, "", http.StatusOK).Regions)
 	request(userToken, http.MethodPost, adminRegions, area("user", 66, 24, 67, 26), http.StatusForbidden)
-	request(globalToken, http.MethodPost, adminRegions, `{"name":"zq-regional-unwired","active":true,"listingPolicies":{"voucher":"requiresApproval"}}`, http.StatusConflict)
+	request(globalToken, http.MethodPost, adminRegions, `{"name":"zq-regional-unknown-kind","active":true,"listingPolicies":{"offer":"requiresApproval"}}`, http.StatusBadRequest)
 	request(globalToken, http.MethodPost, adminRegions, `{"name":"zq-regional-unknown","active":true,"placementRestricted":true}`, http.StatusBadRequest)
 	request(globalToken, http.MethodPost, adminRegions,
 		`{"name":"zq-regional-null","active":true,"boundary":{"type":"Polygon","coordinates":[[[null,0],[1,0],[1,1],[0,1],[0,0]]]}}`, http.StatusBadRequest)

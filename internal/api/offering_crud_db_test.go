@@ -819,7 +819,7 @@ func TestOfferingItemReadIsPublicAndCacheable(t *testing.T) {
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 body=%s", res.Code, res.Body.String())
 	}
-	if got := res.Header().Get("Cache-Control"); !strings.Contains(got, "max-age=60") {
+	if got := res.Header().Get("Cache-Control"); !strings.Contains(got, "must-revalidate") {
 		t.Errorf("Cache-Control = %q, want the market cache headers", got)
 	}
 	// The item projection is the list projection, so a client reconciles one shape.

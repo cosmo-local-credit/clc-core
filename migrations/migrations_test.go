@@ -97,6 +97,8 @@ func TestMigrationFiles(t *testing.T) {
 	assert.Contains(t, sqlFiles, "087_voucher_display_symbols.sql")
 	assert.Contains(t, sqlFiles, "088_restore_regional_authority.sql")
 	assert.Contains(t, sqlFiles, "089_regional_listing_approval.sql")
+	assert.Contains(t, sqlFiles, "090_regional_resource_moderation.sql")
+	assert.Contains(t, sqlFiles, "091_regional_public_read_views.sql")
 	assert.Contains(t, sqlFiles, "040_editable_vocabulary.sql")
 	assert.Contains(t, sqlFiles, "041_recipient_identities.sql")
 	assert.Contains(t, sqlFiles, "042_recipient_lookup_indexes.sql")
@@ -210,7 +212,9 @@ func TestMigrationFiles(t *testing.T) {
 				name == "086_regional_authority.sql" ||
 				name == "087_voucher_display_symbols.sql" ||
 				name == "088_restore_regional_authority.sql" ||
-				name == "089_regional_listing_approval.sql",
+				name == "089_regional_listing_approval.sql" ||
+				name == "090_regional_resource_moderation.sql" ||
+				name == "091_regional_public_read_views.sql",
 			"unexpected migration file %s", name,
 		)
 	}
@@ -309,6 +313,8 @@ func TestMigrationSequenceLoads(t *testing.T) {
 		"087_voucher_display_symbols.sql",
 		"088_restore_regional_authority.sql",
 		"089_regional_listing_approval.sql",
+		"090_regional_resource_moderation.sql",
+		"091_regional_public_read_views.sql",
 	}, files)
 }
 

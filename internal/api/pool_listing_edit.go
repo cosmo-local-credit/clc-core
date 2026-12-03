@@ -63,9 +63,6 @@ func (a *API) savePoolProfile(c *echo.Context, ctx context.Context, tx pgx.Tx, a
 	if _, err := a.store.LockPoolForProfileUpdate(ctx, tx, address); err != nil {
 		return store.Pool{}, "", true, listingReadError(c, err)
 	}
-	if err := a.store.LockListingPolicy(ctx, tx); err != nil {
-		return store.Pool{}, "", true, err
-	}
 	current, err := a.store.GetPoolByAddress(ctx, tx, address)
 	if err != nil {
 		return store.Pool{}, "", true, listingReadError(c, err)

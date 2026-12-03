@@ -19,13 +19,21 @@ import (
 func (a *API) poolListingPreviewHandler(c *echo.Context) error {
 	setPrivateNoStore(c)
 	var req struct {
-		GeoLat      *float64 `json:"geoLat"`
-		GeoLng      *float64 `json:"geoLng"`
-		PoolAddress string   `json:"poolAddress"`
-		Owner       string   `json:"owner"`
+		Kind        store.ListingKind `json:"kind"`
+		ResourceRef string            `json:"resourceRef"`
+		GeoLat      *float64          `json:"geoLat"`
+		GeoLng      *float64          `json:"geoLng"`
+		PoolAddress string            `json:"poolAddress"`
+		Owner       string            `json:"owner"`
 	}
 	if err := readRegionBody(c, &req); err != nil {
 		return invalidRegionBody(c, err)
+	}
+	if req.Kind != "" && req.Kind != store.ListingPool {
+		if req.PoolAddress != "" {
+			return invalidRegionRequest(c, "a Pool address applies only to Pools")
+		}
+		return a.previewRegionalListing(c, req.Kind, req.ResourceRef, req.Owner, req.GeoLat, req.GeoLng)
 	}
 	if req.PoolAddress != "" && (!common.IsHexAddress(req.PoolAddress) || req.Owner != "") {
 		return invalidRegionRequest(c, "provide the existing Pool address or the new owner")
@@ -60,8 +68,17 @@ func (a *API) poolListingPreviewHandler(c *echo.Context) error {
 			return listingReadError(c, err)
 		}
 		_, address, role := getUserClaims(c)
-		if pool.ChainID != a.chainID || !a.callerMayManageRecord(ctx, tx, address, role, pool.OwnerAddress) {
+		if pool.ChainID != a.chainID {
 			return poolProfileNotFoundError(c)
+		}
+		if !a.callerMayManageRecord(ctx, tx, address, role, pool.OwnerAddress) {
+			ok, err := a.mayManageRegionalLocation(c, tx, store.ListingPool, req.PoolAddress, nil, nil, false)
+			if err != nil {
+				return regionalResourceError(c, err)
+			}
+			if !ok {
+				return poolProfileNotFoundError(c)
+			}
 		}
 		source = &pool
 		identity.Owner = listingOwner(pool.OwnerAddress)
@@ -98,6 +115,13 @@ func listingPreviewMatches(preview store.ListingPreview, version string) bool {
 func (a *API) listingReviewsHandler(c *echo.Context) error {
 	setPrivateNoStore(c)
 	view := c.QueryParam("view")
+	if view == "count" {
+		count, err := a.store.RegionalListingPendingCount(c.Request().Context(), regionActor(c))
+		if err != nil {
+			return handlePostgresError(c, err)
+		}
+		return listingResult(c, map[string]any{"count": count})
+	}
 	if view != "" && view != "queue" && view != "outcomes" {
 		return invalidRegionRequest(c, "unknown listing review view")
 	}
@@ -110,7 +134,13 @@ func (a *API) listingReviewsHandler(c *echo.Context) error {
 		}
 	}
 	const pageSize = 20
-	reviews, err := a.store.PoolListingReviews(c.Request().Context(), regionActor(c), view == "outcomes", before, pageSize+1)
+	var reviews []store.ListingReview
+	var err error
+	if c.QueryParam("allKinds") == "true" {
+		reviews, err = a.store.RegionalListingFeed(c.Request().Context(), regionActor(c), view == "outcomes", before, pageSize+1, a.chainID)
+	} else {
+		reviews, err = a.store.PoolListingReviews(c.Request().Context(), regionActor(c), view == "outcomes", before, pageSize+1)
+	}
 	if err != nil {
 		return err
 	}
@@ -157,11 +187,11 @@ func (a *API) poolListingReview(c *echo.Context, action string) error {
 	defer tx.Rollback(ctx)
 
 	if action != "" {
-		if _, err := a.store.LockPoolForProfileUpdate(ctx, tx, address); err != nil {
-			return listingReadError(c, err)
-		}
 		if err := a.store.LockListingPolicy(ctx, tx); err != nil {
 			return err
+		}
+		if _, err := a.store.LockPoolForProfileUpdate(ctx, tx, address); err != nil {
+			return listingReadError(c, err)
 		}
 	}
 	actor := regionActor(c)
@@ -192,7 +222,7 @@ func (a *API) poolListingReview(c *echo.Context, action string) error {
 	selfReview := owner || submitted
 	canDecide := reviewer && pool.Active && review.Status == store.ListingPending
 	canResubmit := owner && pool.Active && review.Status == store.ListingDenied && review.Action == store.ListingNew
-	canDiscard := (owner || store.IsAdministrativeRole(role)) && review.Action == store.ListingEdit
+	canDiscard := (owner || store.IsAdministrativeRole(role) || reviewer && submitted) && review.Action == store.ListingEdit
 
 	switch action {
 	case "decide":
@@ -266,7 +296,7 @@ func (a *API) poolListingReview(c *echo.Context, action string) error {
 	if action == "decide" && review.Action == store.ListingNew {
 		a.marketMapCache.clear()
 	}
-	return listingResult(c, map[string]any{"address": pool.Address})
+	return listingResult(c, map[string]any{"address": pool.Address, "resourceRef": pool.Address})
 }
 
 func (a *API) isListingPoolOwner(ctx context.Context, tx pgx.Tx, viewer string, owner *string) bool {

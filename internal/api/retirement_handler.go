@@ -35,7 +35,9 @@ func validRetirementCaller(c *echo.Context) bool {
 	return common.IsHexAddress(address) && common.HexToAddress(address) != (common.Address{})
 }
 func retirementOK(c *echo.Context, result map[string]any) error {
-	c.Response().Header().Set("Cache-Control", "no-store")
+	if c.Response().Header().Get("Cache-Control") == "" {
+		setPrivateNoStore(c)
+	}
 	return c.JSON(http.StatusOK, apiresp.OKResponse{Ok: true, Description: "Retirement", Result: result})
 }
 func retirementReason(c *echo.Context, required bool) (retirementWrite, error) {
@@ -78,8 +80,15 @@ func (a *API) retirementPreviewHandler(c *echo.Context) error {
 	}
 	_, caller, role := getUserClaims(c)
 	if !a.callerMayManageRecord(ctx, tx, caller, role, &resource.OwnerAddress) {
-		return handleForbiddenError(c, "only the current owner or an admin may check retirement balances")
+		allowed, err := a.mayManageRegionalLocation(c, tx, store.ListingKind(retirementKind(c)), address, nil, nil, false)
+		if err != nil {
+			return regionalResourceError(c, err)
+		}
+		if !allowed {
+			return handleForbiddenError(c, "only the owner or an authorized administrator may check retirement balances")
+		}
 	}
+	setPrivateNoStore(c)
 	preview, err := a.retirementPreview(ctx, tx, resource)
 	if err != nil {
 		return retirementPreviewError(c, err)
@@ -165,8 +174,15 @@ func (a *API) retirementResourceHistoryHandler(c *echo.Context) error {
 	}
 	_, caller, role := getUserClaims(c)
 	if !a.callerMayManageRecord(ctx, tx, caller, role, &resource.OwnerAddress) {
-		return handleForbiddenError(c, "only the current owner or an admin may read retirement history")
+		allowed, err := a.mayManageRegionalLocation(c, tx, store.ListingKind(retirementKind(c)), address, nil, nil, false)
+		if err != nil {
+			return regionalResourceError(c, err)
+		}
+		if !allowed {
+			return handleForbiddenError(c, "only the owner or an authorized administrator may read retirement history")
+		}
 	}
+	setPrivateNoStore(c)
 	requests, err := store.ListRetirementRequests(ctx, tx, store.RetirementFilter{Resource: &resource})
 	if err != nil {
 		return err
@@ -448,17 +464,33 @@ func (a *API) adminRetireResourceHandler(c *echo.Context) error {
 	if !resource.Active {
 		return retirementOK(c, map[string]any{"resource": resource, "changed": false})
 	}
+	request, handled, err := a.retireFinancialResource(c, tx, resource, body)
+	if handled || err != nil {
+		return err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	a.marketMapCache.clear()
+	return retirementOK(c, map[string]any{"request": request, "changed": true})
+}
+
+func (a *API) retireFinancialResource(c *echo.Context, tx pgx.Tx, resource store.RetirementResource, body retirementWrite) (store.RetirementRequest, bool, error) {
+	if !resource.Active {
+		return store.RetirementRequest{}, false, nil
+	}
+	ctx := c.Request().Context()
 	preview, err := a.retirementPreview(ctx, tx, resource)
 	if err != nil {
-		return retirementPreviewError(c, err)
+		return store.RetirementRequest{}, true, retirementPreviewError(c, err)
 	}
 	if preview.HasPositiveBalances && !body.AcknowledgeBalances {
-		return handleConflictError(c, "Confirm the remaining balances before retiring")
+		return store.RetirementRequest{}, true, handleConflictError(c, "Confirm the remaining balances before retiring")
 	}
 	_, caller, _ := getUserClaims(c)
 	pending, err := store.ListRetirementRequests(ctx, tx, store.RetirementFilter{Resource: &resource, Status: "pending"})
 	if err != nil {
-		return err
+		return store.RetirementRequest{}, false, err
 	}
 	var request store.RetirementRequest
 	if len(pending) > 0 {
@@ -467,14 +499,10 @@ func (a *API) adminRetireResourceHandler(c *echo.Context) error {
 		request, err = store.RetireResourceDirect(ctx, tx, resource, caller, body.Reason, preview)
 	}
 	if err != nil {
-		return handlePostgresError(c, err)
+		return store.RetirementRequest{}, true, handlePostgresError(c, err)
 	}
 	if err = store.SetRetirementResourceActive(ctx, tx, resource, false); err != nil {
-		return err
+		return store.RetirementRequest{}, false, err
 	}
-	if err = tx.Commit(ctx); err != nil {
-		return err
-	}
-	a.marketMapCache.clear()
-	return retirementOK(c, map[string]any{"request": request, "changed": true})
+	return request, false, nil
 }

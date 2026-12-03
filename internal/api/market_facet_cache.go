@@ -24,11 +24,8 @@ import (
 // else is.
 
 const (
-	// The TTL deliberately matches the max-age this endpoint already publishes in
-	// Cache-Control, so caching server-side introduces no staleness the response
-	// contract did not already permit. A newly tagged offering appears in the chip
-	// row within a minute, which is the same guarantee a client behind a shared
-	// HTTP cache already had.
+	// Ordinary tag edits are allowed to take a minute to propagate. Listing
+	// decisions and retirements change the revision immediately.
 	marketFacetCacheTTL = time.Minute
 )
 
@@ -36,6 +33,7 @@ type (
 	marketFacetCache struct {
 		mu       sync.Mutex
 		facets   []store.TagFacet
+		revision int64
 		loadedAt time.Time
 		now      func() time.Time
 	}
@@ -48,20 +46,24 @@ func newMarketFacetCache(now func() time.Time) *marketFacetCache {
 // get returns the cached facet when it is still fresh. The copy is defensive: the
 // cached slice outlives the request that produced it, and a caller that sorted or
 // appended to it in place would corrupt every later response.
-func (c *marketFacetCache) get() ([]store.TagFacet, bool) {
+func (c *marketFacetCache) get(revision int64) ([]store.TagFacet, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if c.facets == nil || c.now().Sub(c.loadedAt) >= marketFacetCacheTTL {
+	if c.facets == nil || c.revision != revision || c.now().Sub(c.loadedAt) >= marketFacetCacheTTL {
 		return nil, false
 	}
 	return slices.Clone(c.facets), true
 }
 
-func (c *marketFacetCache) set(facets []store.TagFacet) {
+func (c *marketFacetCache) set(revision int64, facets []store.TagFacet) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	if c.revision > revision {
+		return // an in-flight read must not replace a newer revision
+	}
+	c.revision = revision
 	c.facets = slices.Clone(facets)
 	c.loadedAt = c.now()
 }
@@ -91,7 +93,11 @@ func (a *API) marketVoucherTagFacets(
 		return a.store.ListMarketVoucherTagFacets(ctx, tx, bounds, filter)
 	}
 
-	if cached, ok := a.marketFacets.get(); ok {
+	revision, err := a.store.ListingVisibilityRevisionInTx(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if cached, ok := a.marketFacets.get(revision); ok {
 		return cached, nil
 	}
 
@@ -99,6 +105,6 @@ func (a *API) marketVoucherTagFacets(
 	if err != nil {
 		return nil, err
 	}
-	a.marketFacets.set(facets)
+	a.marketFacets.set(revision, facets)
 	return facets, nil
 }

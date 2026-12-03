@@ -108,7 +108,11 @@ func (a *API) readRegions(c *echo.Context, global bool) error {
 	if regions == nil {
 		regions = []store.MarketplaceRegion{}
 	}
-	return c.JSON(http.StatusOK, apiresp.OKResponse{Ok: true, Result: map[string]any{"regions": regions}})
+	result := map[string]any{"regions": regions}
+	if global {
+		result["reviewableKinds"] = store.ReviewableListingKinds()
+	}
+	return c.JSON(http.StatusOK, apiresp.OKResponse{Ok: true, Result: result})
 }
 
 func parseRegionID(c *echo.Context) (int64, bool) {

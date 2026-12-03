@@ -16,6 +16,7 @@ type (
 		CuratedCatalogStore
 		RegionStore
 		ListingReviewStore
+		RegionalResourceStore
 		MessagingStore
 		SuggestUsername(context.Context, pgx.Tx, string) (string, error)
 		SearchRecipients(context.Context, pgx.Tx, string, int64, string) ([]Recipient, error)

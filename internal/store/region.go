@@ -111,7 +111,7 @@ func (pg *Pg) listRegions(ctx context.Context, db regionQueryer, actor RegionAct
 		r.ListingPolicies = r.ListingPolicies.withDefaults()
 		r.ListingEditPolicies = r.ListingEditPolicies.withDefaults()
 		r.PoolApproval = r.ListingPolicies[ListingPool] == ListingRequiresApproval
-		r.ReviewableKinds = []ListingKind{ListingPool}
+		r.ReviewableKinds = ReviewableListingKinds()
 		return r, err
 	})
 }

@@ -58,7 +58,8 @@ type (
 	}
 
 	DeployTokenRequest struct {
-		DisplaySymbol *string `json:"displaySymbol,omitempty"`
+		ListingPolicyVersion string  `json:"listingPolicyVersion,omitempty" validate:"omitempty,len=64,hexadecimal"`
+		DisplaySymbol        *string `json:"displaySymbol,omitempty"`
 		// max mirrors vouchers_display_name_valid (migration 030), for the reason
 		// DeployPoolRequest gives above.
 		Name            string `json:"name" validate:"required,max=120"`
@@ -380,7 +381,8 @@ type (
 	// and the owner all come from the chain and are not editable. Terms is a link
 	// or the terms themselves as Markdown, as on DeployTokenRequest.
 	UpdateVoucherProfileRequest struct {
-		DisplaySymbol *string `json:"displaySymbol,omitempty"`
+		ListingEditVersion string  `json:"listingEditVersion,omitempty"`
+		DisplaySymbol      *string `json:"displaySymbol,omitempty"`
 		// DisplayName is an off-chain override for the deployed ERC20 name.
 		// Omitted preserves the existing override; an empty string clears it and
 		// makes catalog reads fall back to the immutable contract name.
@@ -419,7 +421,8 @@ type (
 	// voucher's public label. Contract name, symbol, decimals and ownership stay
 	// outside it because they are chain facts.
 	UpdateVoucherDisplayNameRequest struct {
-		DisplayName string `json:"displayName" validate:"required,max=120"`
+		ListingEditVersion string `json:"listingEditVersion,omitempty"`
+		DisplayName        string `json:"displayName" validate:"required,max=120"`
 	}
 
 	// ProfileVisibility is assign-all when present on a profile update. Personal
@@ -512,24 +515,25 @@ type (
 	// independently optional, but at least one of those two collections must be
 	// non-empty.
 	ReportWriteRequest struct {
-		Title        string                    `json:"title"       validate:"required,max=200"`
-		Body         string                    `json:"body"        validate:"max=500000"`
-		Description  string                    `json:"description" validate:"max=10000"`
-		ImageURL     *string                   `json:"imageUrl,omitempty"`
-		GeoLat       *float64                  `json:"geoLat,omitempty"   validate:"omitempty,min=-90,max=90"`
-		GeoLng       *float64                  `json:"geoLng,omitempty"   validate:"omitempty,min=-180,max=180"`
-		PeriodFrom   *time.Time                `json:"periodFrom,omitempty"`
-		PeriodTo     *time.Time                `json:"periodTo,omitempty"`
-		HostName     *string                   `json:"hostName,omitempty"     validate:"omitempty,max=200"`
-		Participants *string                   `json:"participants,omitempty" validate:"omitempty,max=100"`
-		TimeTaken    *string                   `json:"timeTaken,omitempty"    validate:"omitempty,max=100"`
-		MarkerIcon   string                    `json:"markerIcon,omitempty"   validate:"omitempty,oneof=post event announcement"`
-		MarkerColor  string                    `json:"markerColor,omitempty"  validate:"omitempty,oneof=blue purple orange pink cyan brown"`
-		Tags         []string                  `json:"tags"        validate:"max=12,dive,required,max=100"`
-		Vouchers     []ReportVoucherRefRequest `json:"vouchers"    validate:"max=12,dive"`
-		Pools        []ReportPoolRefRequest    `json:"pools"       validate:"max=12,dive"`
-		Images       []ReportImageRequest      `json:"images"      validate:"max=50,dive"`
-		Attachments  []ReportAttachmentRequest `json:"attachments" validate:"max=20,dive"`
+		ListingEditVersion string                    `json:"listingEditVersion,omitempty"`
+		Title              string                    `json:"title"       validate:"required,max=200"`
+		Body               string                    `json:"body"        validate:"max=500000"`
+		Description        string                    `json:"description" validate:"max=10000"`
+		ImageURL           *string                   `json:"imageUrl,omitempty"`
+		GeoLat             *float64                  `json:"geoLat,omitempty"   validate:"omitempty,min=-90,max=90"`
+		GeoLng             *float64                  `json:"geoLng,omitempty"   validate:"omitempty,min=-180,max=180"`
+		PeriodFrom         *time.Time                `json:"periodFrom,omitempty"`
+		PeriodTo           *time.Time                `json:"periodTo,omitempty"`
+		HostName           *string                   `json:"hostName,omitempty"     validate:"omitempty,max=200"`
+		Participants       *string                   `json:"participants,omitempty" validate:"omitempty,max=100"`
+		TimeTaken          *string                   `json:"timeTaken,omitempty"    validate:"omitempty,max=100"`
+		MarkerIcon         string                    `json:"markerIcon,omitempty"   validate:"omitempty,oneof=post event announcement"`
+		MarkerColor        string                    `json:"markerColor,omitempty"  validate:"omitempty,oneof=blue purple orange pink cyan brown"`
+		Tags               []string                  `json:"tags"        validate:"max=12,dive,required,max=100"`
+		Vouchers           []ReportVoucherRefRequest `json:"vouchers"    validate:"max=12,dive"`
+		Pools              []ReportPoolRefRequest    `json:"pools"       validate:"max=12,dive"`
+		Images             []ReportImageRequest      `json:"images"      validate:"max=50,dive"`
+		Attachments        []ReportAttachmentRequest `json:"attachments" validate:"max=20,dive"`
 	}
 
 	// OfferingWriteRequest is the body of POST and assign-all PUT on an

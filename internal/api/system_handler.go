@@ -122,6 +122,7 @@ func (a *API) trackOTXHandler(c *echo.Context) error {
 // trackContractHandler returns the deployed contract (token or pool) for a given tracking ID.
 // Returns 204 No Content when the deployment has not completed yet.
 func (a *API) trackContractHandler(c *echo.Context) error {
+	setPrivateNoStore(c)
 	ctx := c.Request().Context()
 
 	trackingID := c.Param("trackingId")

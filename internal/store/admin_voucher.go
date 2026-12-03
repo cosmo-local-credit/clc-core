@@ -55,7 +55,8 @@ type (
 	AdminVoucherDetail struct {
 		MarketVoucherDetail
 
-		Active bool `db:"active" json:"active"`
+		Active        bool          `db:"active" json:"active"`
+		ListingStatus ListingStatus `db:"listing_status" json:"-"`
 	}
 )
 

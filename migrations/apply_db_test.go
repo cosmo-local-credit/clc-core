@@ -193,6 +193,56 @@ func TestRegionalAuthorityUpgradeDB(t *testing.T) {
 	})
 }
 
+func TestRegionalResourceModerationUpgradeDB(t *testing.T) {
+	ctx, conn := migrationTestDB(t, true)
+	migrator := migrationTestMigrator(t, ctx, conn, os.DirFS("."))
+	require.NoError(t, migrator.MigrateTo(ctx, 89))
+	const owner = "0x6200000000000000000000000000000000000043"
+	const poolAddress = "0x6200000000000000000000000000000000000044"
+	const voucherAddress = "0x6200000000000000000000000000000000000045"
+	var ownerID, regionID, poolID, reviewID int64
+	require.NoError(t, conn.QueryRow(ctx, `
+		INSERT INTO users (blockchain_address, name, email, role, status)
+		VALUES ($1, 'Regional migration fixture', 'moderation-upgrade@example.invalid', 'USER', 'APPROVED')
+		RETURNING id`, owner).Scan(&ownerID))
+	require.NoError(t, conn.QueryRow(ctx, `
+		INSERT INTO marketplace_regions (name, boundary, active, revision, listing_policies)
+		VALUES ('Regional migration fixture', ST_Multi(ST_MakeEnvelope(89,27,91,29,4326)), true, 2,
+			'{"pool":"requiresApproval"}') RETURNING id`).Scan(&regionID))
+	require.NoError(t, conn.QueryRow(ctx, `
+		INSERT INTO pools (chain_id,address,owner_address,name,symbol,active,geo_lat,geo_lng)
+		VALUES (100,$1,$2,'Regional migration pool','RGMP',TRUE,28,90) RETURNING id`, poolAddress, owner).Scan(&poolID))
+	require.NoError(t, conn.QueryRow(ctx, `
+		INSERT INTO regional_listing_reviews (kind,resource_id,region_id,submitted_by)
+		VALUES ('pool',$1,$2,$3) RETURNING id`, poolID, regionID, ownerID).Scan(&reviewID))
+	_, err := conn.Exec(ctx, `UPDATE pools SET listing_status='pending',listing_review_id=$2 WHERE id=$1`, poolID, reviewID)
+	require.NoError(t, err)
+	_, err = conn.Exec(ctx, `INSERT INTO vouchers (chain_id,address,owner_address,name,symbol,active)
+		VALUES (100,$1,$2,'Already approved','RGV',TRUE)`, voucherAddress, owner)
+	require.NoError(t, err)
+
+	startup, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	require.NoError(t, migrator.MigrateTo(startup, 91))
+	assertMigrationVersion(t, ctx, migrator, 91)
+	var preservedReview int64
+	var poolStatus, voucherStatus, policy string
+	var boundsCover, renderBoundsCover bool
+	require.NoError(t, conn.QueryRow(ctx, `SELECT listing_review_id,listing_status FROM pools WHERE id=$1`, poolID).Scan(&preservedReview, &poolStatus))
+	require.Equal(t, reviewID, preservedReview)
+	require.Equal(t, "pending", poolStatus)
+	require.NoError(t, conn.QueryRow(ctx, `SELECT listing_status FROM vouchers WHERE address=$1`, voucherAddress).Scan(&voucherStatus))
+	require.Equal(t, "approved", voucherStatus)
+	require.NoError(t, conn.QueryRow(ctx, `
+		SELECT listing_policies->>'pool',
+			ST_Covers(boundary, ST_SetSRID(ST_MakePoint(90,28),4326)),
+			ST_Covers(display_boundary, ST_SetSRID(ST_MakePoint(90,28),4326))
+		FROM marketplace_regions WHERE id=$1`, regionID).Scan(&policy, &boundsCover, &renderBoundsCover))
+	require.Equal(t, "requiresApproval", policy)
+	require.True(t, boundsCover)
+	require.True(t, renderBoundsCover)
+}
+
 func applyRegionalUpgrade(t *testing.T, ctx context.Context, migrator *migrate.Migrator) {
 	t.Helper()
 	// Use Core's startup migration budget for the single pending upgrade.

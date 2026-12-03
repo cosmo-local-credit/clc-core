@@ -14,6 +14,35 @@ import (
 
 type (
 	Queries struct {
+		ListRegionalRetired               string `query:"list-regional-retired"`
+		VoucherListingOwner               string `query:"voucher-listing-owner"`
+		SupersedeRegionalListing          string `query:"supersede-regional-listing"`
+		RegionalPolicyShareLock           string `query:"regional-policy-share-lock"`
+		RegionalMapOverlays               string `query:"regional-map-overlays"`
+		GetRegionalResource               string `query:"get-regional-resource"`
+		LockRegionalPool                  string `query:"lock-regional-pool"`
+		LockRegionalVoucher               string `query:"lock-regional-voucher"`
+		LockRegionalWant                  string `query:"lock-regional-want"`
+		LockRegionalCatalog               string `query:"lock-regional-catalog"`
+		LockRegionalPost                  string `query:"lock-regional-post"`
+		RegionalListingCurrent            string `query:"regional-listing-current"`
+		RegionalListingFeed               string `query:"regional-listing-feed"`
+		RegionalListingPendingCount       string `query:"regional-listing-pending-count"`
+		InsertRegionalListing             string `query:"insert-regional-listing"`
+		AttachDeployedVoucherListing      string `query:"attach-deployed-voucher-listing"`
+		SetVoucherListingStatus           string `query:"set-voucher-listing-status"`
+		SetWantListingStatus              string `query:"set-want-listing-status"`
+		SetCatalogListingStatus           string `query:"set-catalog-listing-status"`
+		SetPostListingStatus              string `query:"set-post-listing-status"`
+		CurrentRegionalEdit               string `query:"current-regional-edit"`
+		CloseRegionalEdit                 string `query:"close-regional-edit"`
+		InsertRegionalEdit                string `query:"insert-regional-edit"`
+		DecideRegionalListing             string `query:"decide-regional-listing"`
+		SetWantRegionalRetired            string `query:"set-want-regional-retired"`
+		SetCatalogRegionalRetired         string `query:"set-catalog-regional-retired"`
+		SetPostRegionalRetired            string `query:"set-post-regional-retired"`
+		RecordRegionalRetirement          string `query:"record-regional-retirement"`
+		RegionalCatalogMembers            string `query:"regional-catalog-members"`
 		SetRegionTrustedAccount           string `query:"set-region-trusted-account"`
 		SetRegionTrustedSafe              string `query:"set-region-trusted-safe"`
 		RemoveRegionTrust                 string `query:"remove-region-trust"`

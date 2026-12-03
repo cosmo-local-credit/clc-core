@@ -137,24 +137,25 @@ type (
 	// it only after validating and canonicalising public input. Author, status,
 	// source id and timestamps are intentionally not writable fields.
 	ReportWrite struct {
-		Title        string
-		Body         string
-		Description  string
-		ImageURL     *string
-		GeoLat       *float64
-		GeoLng       *float64
-		PeriodFrom   *time.Time
-		PeriodTo     *time.Time
-		HostName     *string
-		Participants *string
-		TimeTaken    *string
-		MarkerIcon   string
-		MarkerColor  string
-		Tags         []string
-		VoucherIDs   []uint64
-		PoolIDs      []uint64
-		Images       []ReportImage
-		Attachments  []ReportAttachment
+		ListingEditVersion string
+		Title              string
+		Body               string
+		Description        string
+		ImageURL           *string
+		GeoLat             *float64
+		GeoLng             *float64
+		PeriodFrom         *time.Time
+		PeriodTo           *time.Time
+		HostName           *string
+		Participants       *string
+		TimeTaken          *string
+		MarkerIcon         string
+		MarkerColor        string
+		Tags               []string
+		VoucherIDs         []uint64
+		PoolIDs            []uint64
+		Images             []ReportImage
+		Attachments        []ReportAttachment
 	}
 )
 

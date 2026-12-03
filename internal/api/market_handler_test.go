@@ -284,7 +284,7 @@ func TestMarketCachePolicyIsPublicAndVariesByOrigin(t *testing.T) {
 
 	setMarketCacheHeaders(ctx)
 
-	if got := ctx.Response().Header().Get("Cache-Control"); got != "public, max-age=60, stale-while-revalidate=300" {
+	if got := ctx.Response().Header().Get("Cache-Control"); got != "public, no-cache, must-revalidate" {
 		t.Fatalf("Cache-Control = %q", got)
 	}
 	vary := ctx.Response().Header().Values("Vary")
