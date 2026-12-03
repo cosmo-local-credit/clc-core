@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/cosmo-local-credit/clc-core/internal/store"
 	apiresp "github.com/cosmo-local-credit/clc-core/pkg/api"
 	"github.com/jackc/pgx/v5"
 	"github.com/labstack/echo/v5"
@@ -35,10 +36,16 @@ func (a *API) voucherInfoHandler(c *echo.Context) error {
 		}
 		return handlePostgresError(c, err)
 	}
-	if !voucher.Active {
+	if !voucher.Active || !voucher.ListingStatus.Public() {
 		_, callerAddress, callerRole := getUserClaims(c)
 		if !a.callerMayManageRecord(ctx, tx, callerAddress, callerRole, voucher.OwnerAddress) {
-			return voucherProfileNotFoundError(c)
+			ok, err := a.mayManageRegionalLocation(c, tx, store.ListingVoucher, address, nil, nil, false)
+			if err != nil {
+				return regionalResourceError(c, err)
+			}
+			if !ok {
+				return voucherProfileNotFoundError(c)
+			}
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -48,7 +55,7 @@ func (a *API) voucherInfoHandler(c *echo.Context) error {
 	setPrivateNoStore(c)
 	return c.JSON(http.StatusOK, apiresp.OKResponse{
 		Ok: true, Description: "Voucher information",
-		Result: map[string]any{"voucher": voucher.MarketVoucherDetail},
+		Result: map[string]any{"voucher": voucher.MarketVoucherDetail, "listingStatus": voucher.ListingStatus},
 	})
 }
 
@@ -75,7 +82,11 @@ func (a *API) poolInfoHandler(c *echo.Context) error {
 	}
 	if !pool.PubliclyListed() {
 		_, callerAddress, callerRole := getUserClaims(c)
-		if !a.callerMayManageRecord(ctx, tx, callerAddress, callerRole, pool.OwnerAddress) {
+		inScope, err := a.mayManageRegionalLocation(c, tx, store.ListingPool, address, nil, nil, false)
+		if err != nil {
+			return regionalResourceError(c, err)
+		}
+		if !inScope && !a.callerMayManageRecord(ctx, tx, callerAddress, callerRole, pool.OwnerAddress) {
 			if pool.ListingStatus.Public() {
 				return poolProfileNotFoundError(c)
 			}

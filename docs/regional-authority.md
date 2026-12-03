@@ -60,8 +60,9 @@ regional records. No down migration or manual version change is needed.
 ## Pool listing approval
 
 Migration 089 stores per-region listing policies and a separate review history.
-Pools are the only reviewable kind in this release. The other four policies
-remain Automatic, and existing Pools retain their current publication state.
+The initial 089 release supported Pools. Migrations 090 and 091 extend approvals
+to Vouchers, Wants, Catalogs, and Posts without resetting existing policies,
+Pool drafts, assignments, or approval history.
 The region API still accepts and returns the legacy Pool-only policy field.
 
 - `POST /api/v2/regions/listing-preview` previews a proposed pin. Use
@@ -98,3 +99,27 @@ The region API still accepts and returns the legacy Pool-only policy field.
 - Switching to Automatic or changing trust does not release an existing
   Pending or Denied review. Already published listings remain published.
   Do not roll an 088-only image back onto a database that has applied 089.
+
+
+## All-resource rollout
+
+- Rehearse the 089 to 091 upgrade on an isolated PostGIS restore under the
+  usual Core migration deadline. Run the migration with the installed
+  extension and the configured service role. The new migrations do not
+  provision PostGIS or alter existing public listing decisions.
+- Deploy Core before App/Admin. Check ordinary sessions, the region capability
+  list, public discovery, and old Pool-only review clients. Keep the new kinds
+  Automatic until the matching App is reachable on staging.
+- Use Bhutan with no assignee for the global reviewer test. Then add a Regional
+  Admin, verify the main-map boundary, Notifications, private deep links and
+  editor permissions, and remove the assignment while a review is open.
+- Exercise a new listing and a staged edit for every kind. Confirm a draft
+  never replaces the current listing before the decision. Check Catalog
+  membership changes, Voucher deployment confirmation, denial, resubmission,
+  retirement and restoration. Financial retirement still checks balances and
+  does not write to the chain.
+- Before production, repeat the PostGIS and upgraded-fixture checks on the
+  production-equivalent target. For rollback after migration, use a build
+  compatible with 090 and 091 that preserves the publication and retirement
+  predicates. Do not roll back to an older schema-only image or expose pending
+  records by resetting policy or status.

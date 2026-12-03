@@ -33,13 +33,17 @@ func (a *API) freshListingSafe(ctx context.Context, address string) (*safe.State
 // still the Pool's owner address. A projection or RPC failure cannot grant an
 // exemption.
 func (a *API) poolListingIdentity(c *echo.Context, owner string, lat, lng *float64) store.ListingIdentity {
+	return a.regionalListingIdentity(c, store.ListingPool, owner, lat, lng)
+}
+
+func (a *API) regionalListingIdentity(c *echo.Context, kind store.ListingKind, owner string, lat, lng *float64) store.ListingIdentity {
 	identity := store.ListingIdentity{Actor: regionActor(c), ChainID: a.chainID, Owner: owner}
 	if identity.Actor.ID == 0 || !common.IsHexAddress(owner) || strings.EqualFold(identity.Actor.Address, owner) ||
 		a.safeReader == nil || lat == nil || lng == nil {
 		return identity
 	}
 	ctx := c.Request().Context()
-	eligible, err := a.store.MayUsePoolListingTrust(ctx, *lat, *lng, identity)
+	eligible, err := a.store.MayUseRegionalListingTrust(ctx, kind, *lat, *lng, identity)
 	if err != nil || !eligible {
 		return identity
 	}
@@ -132,4 +136,17 @@ func (a *API) recordPoolListingTrust(c *echo.Context, tx pgx.Tx, actor store.Reg
 	}
 	err := a.store.RecordListingTrustUse(ctx, tx, actor.ID, preview, ref)
 	return err != nil, err
+}
+
+func (a *API) prepareVoucherListingTrust(c *echo.Context, address string, lat, lng *float64) error {
+	if lat == nil || lng == nil || a.safeReader == nil {
+		return nil
+	}
+	owner, err := a.store.VoucherListingOwner(c.Request().Context(), a.chainID, address)
+	if err != nil {
+		return err
+	}
+	identity := a.regionalListingIdentity(c, store.ListingVoucher, listingOwner(owner), lat, lng)
+	c.Set("regionalVoucherVerifiedSafe", identity.VerifiedSafe)
+	return nil
 }

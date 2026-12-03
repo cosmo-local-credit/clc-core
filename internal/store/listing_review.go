@@ -9,7 +9,6 @@ import (
 	"maps"
 	"math"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -43,6 +42,7 @@ type (
 		RecordPoolDeploymentReview(context.Context, pgx.Tx, string, uint64, ListingPreview) error
 		BeginPoolListingReview(context.Context, pgx.Tx, uint64, uint64, ListingPreview) error
 		PoolListingVisibilityRevision(context.Context) (int64, error)
+		ListingVisibilityRevisionInTx(context.Context, pgx.Tx) (int64, error)
 		ListingActorRole(context.Context, pgx.Tx, RegionActor, bool) (string, error)
 		CurrentPoolListingReview(context.Context, pgx.Tx, uint64) (ListingReview, error)
 		CanReviewListing(context.Context, pgx.Tx, RegionActor, string, ListingReview) (bool, error)
@@ -137,7 +137,7 @@ func (p ListingPolicies) Validate() error {
 		switch policy {
 		case ListingAutomatic:
 		case ListingRequiresApproval:
-			if kind != ListingPool {
+			if !slices.Contains(ReviewableListingKinds(), kind) {
 				return ErrListingKindUnavailable
 			}
 		default:
@@ -186,7 +186,7 @@ func (s ListingStatus) Public() bool {
 }
 
 func (pg *Pg) LockListingPolicy(ctx context.Context, tx pgx.Tx) error {
-	_, err := tx.Exec(ctx, pg.queries.RegionalAuthorityLock)
+	_, err := tx.Exec(ctx, pg.queries.RegionalPolicyShareLock)
 	return err
 }
 
@@ -200,14 +200,14 @@ func (pg *Pg) PoolListingOwner(ctx context.Context, chainID int64, address strin
 	return owner, err
 }
 
-func (pg *Pg) listingMatches(ctx context.Context, db regionQueryer, lat, lng *float64, actor RegionActor, chainID int64, safe string) ([]listingRegionMatch, error) {
+func (pg *Pg) listingMatches(ctx context.Context, db regionQueryer, kind ListingKind, lat, lng *float64, actor RegionActor, chainID int64, safe string) ([]listingRegionMatch, error) {
 	if !validListingCoordinate(lat, 90) || !validListingCoordinate(lng, 180) || (lat == nil) != (lng == nil) {
 		return nil, ErrListingPin
 	}
 	if lat == nil {
 		return nil, nil
 	}
-	rows, err := db.Query(ctx, pg.queries.ListingPolicyRegions, *lng, *lat, actor.ID, actor.Address, chainID, safe)
+	rows, err := db.Query(ctx, pg.queries.ListingPolicyRegions, *lng, *lat, actor.ID, actor.Address, chainID, safe, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -219,10 +219,7 @@ func (pg *Pg) listingMatches(ctx context.Context, db regionQueryer, lat, lng *fl
 }
 
 func (pg *Pg) MayUsePoolListingTrust(ctx context.Context, lat, lng float64, identity ListingIdentity) (bool, error) {
-	matches, err := pg.listingMatches(ctx, pg.db, &lat, &lng, identity.Actor, identity.ChainID, identity.Owner)
-	return slices.ContainsFunc(matches, func(match listingRegionMatch) bool {
-		return match.GrantID != nil && (match.Policy == ListingRequiresApproval || match.EditPolicy == ListingRequiresApproval)
-	}), err
+	return pg.MayUseRegionalListingTrust(ctx, ListingPool, lat, lng, identity)
 }
 
 func (pg *Pg) PreviewPoolListing(ctx context.Context, tx pgx.Tx, lat, lng *float64) (ListingPreview, error) {
@@ -230,39 +227,11 @@ func (pg *Pg) PreviewPoolListing(ctx context.Context, tx pgx.Tx, lat, lng *float
 }
 
 func (pg *Pg) PreviewPoolListingFor(ctx context.Context, tx pgx.Tx, lat, lng *float64, identity ListingIdentity, source *Pool) (ListingPreview, error) {
-	actor := identity.Actor
-	safe := ""
-	switch {
-	case identity.Owner == "" || actor.Address == "":
-		actor = RegionActor{}
-	case strings.EqualFold(identity.Owner, actor.Address):
-	case strings.EqualFold(identity.Owner, identity.VerifiedSafe):
-		safe = identity.Owner
-	default:
-		actor = RegionActor{}
+	var resource *RegionalResource
+	if source != nil {
+		resource = &RegionalResource{Kind: ListingPool, ID: source.ID, Lat: source.GeoLat, Lng: source.GeoLng, Status: source.ListingStatus}
 	}
-	matches, err := pg.listingMatches(ctx, tx, lat, lng, actor, identity.ChainID, safe)
-	if err != nil {
-		return ListingPreview{}, err
-	}
-	var prior, version string
-	// In-progress first listings retain their separate review lifecycle.
-	if source != nil && source.ListingStatus.Public() {
-		previous, err := pg.listingMatches(ctx, tx, source.GeoLat, source.GeoLng, RegionActor{}, 0, "")
-		if err != nil {
-			return ListingPreview{}, err
-		}
-		if !slices.EqualFunc(previous, matches, func(a, b listingRegionMatch) bool { return a.ID == b.ID }) {
-			prior = "cross-region"
-		} else {
-			prior = "edit"
-		}
-		version, err = pg.CurrentPoolEditVersion(ctx, tx, source.ID)
-		if err != nil {
-			return ListingPreview{}, err
-		}
-	}
-	return previewFromListingMatches(lat, lng, matches, prior, version)
+	return pg.PreviewResourceListingFor(ctx, tx, ListingPool, lat, lng, identity, resource)
 }
 
 func previewFromListingMatches(lat, lng *float64, matches []listingRegionMatch, operation, editVersion string) (ListingPreview, error) {
@@ -352,6 +321,12 @@ func (pg *Pg) BeginPoolListingReview(ctx context.Context, tx pgx.Tx, poolID, act
 func (pg *Pg) PoolListingVisibilityRevision(ctx context.Context) (int64, error) {
 	var revision int64
 	err := pg.db.QueryRow(ctx, pg.queries.PoolListingVisibilityRevision).Scan(&revision)
+	return revision, err
+}
+
+func (pg *Pg) ListingVisibilityRevisionInTx(ctx context.Context, tx pgx.Tx) (int64, error) {
+	var revision int64
+	err := tx.QueryRow(ctx, pg.queries.PoolListingVisibilityRevision).Scan(&revision)
 	return revision, err
 }
 

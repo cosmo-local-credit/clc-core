@@ -5359,7 +5359,8 @@ These routes use the same cursor pagination: `GET /api/v2/admin/users`, `GET /ap
 
 ### 15.1a Regional authority
 
-`GET /api/v2/admin/regions` returns `result.regions`. It requires an
+`GET /api/v2/admin/regions` returns `result.regions` and `result.reviewableKinds`,
+including when there are no saved regions. It requires an
 `ADMIN` or `SUPERADMIN` session and does not depend on a regional assignment.
 `GET /api/v2/regions/me` is a user-session route. It returns the caller's active
 assignments only, or an empty array. Region reads are private and not cacheable.
@@ -5375,8 +5376,8 @@ Country presets always use the server's geometry. Custom boundaries must be
 valid two-dimensional WGS84 polygons or multipolygons, split at the
 antimeridian if needed. Active regions may share an edge, but cannot have
 overlapping interiors. A stale revision or overlap returns 409. A point on a
-shared edge is covered by both regions. Its governing-region rule must be
-defined and tested before enabling listing approval or placement restrictions.
+shared edge is covered by both regions and is handled by global administrators
+for listing review and management.
 
 `PUT /api/v2/admin/regions/:id/assignments/:address` accepts
 `{"assigned": true}` or `{"assigned": false}`. It is idempotent. Assigning an
@@ -5385,11 +5386,50 @@ converted by a Superadmin with `confirmGlobalConversion: true`. Superadmin
 accounts cannot be assigned. Removing the last active assignment returns the
 account to `USER`. Deactivating a region removes its assignments.
 
-Writes return `result.region` with its identity, country code (if applicable),
-GeoJSON boundary, active state, revision and assigned administrators. The
-`poolApproval` field is always false at this stage. Approval and placement
-enforcement are not enabled, and `poolApproval: true` is rejected. A regional
-assignment grants no access to existing global administrative routes.
+Writes return `result.region` with its identity, GeoJSON boundary, active
+state, revision, assignees and policies. The five listing kinds are `pool`,
+`voucher`, `want`, `catalog`, and `post`. Send `listingPolicies` entries as
+`automatic` or `requiresApproval` and `listingEditPolicies` entries as
+`inherit`, `automatic`, or `requiresApproval`. Omitted kinds preserve their
+saved values and default to Automatic for new regions. `poolApproval` is
+retained as an alias for the Pool creation setting. Global staff can set
+policies and review without a regional assignee.
+
+`GET /api/v2/regions/me/overlay` returns an array of `{id,name,revision,boundary}`
+for the signed-in Regional Admin. The display geometry is simplified and is
+not an authorization or location-proof input.
+
+`POST /api/v2/regions/listing-preview` accepts `geoLat`, `geoLng`, and an
+optional `kind` (default Pool). Use `resourceRef` for an existing non-Pool
+listing, `poolAddress` for an existing Pool, or `owner` for a new on-chain
+resource. Voucher and Pool deployment can send the returned
+`listingPolicyVersion`. A successful write may return `listingStatus: "pending"`
+for a new listing or `submittedEditVersion` for a private edit draft.
+Existing published data remains visible until the exact draft is approved.
+
+`GET /api/v2/listing-reviews?allKinds=true&view=queue|outcomes` provides
+paginated reviews and submitter outcomes. Use the returned `next` as
+`before`. Omitting `allKinds` keeps the legacy Pool-only feed.
+`view=count` returns the currently actionable count for the caller.
+`GET /api/v2/listing-resources/retired?after=…` returns a staff-scoped page
+of retired resource links.
+
+Use `GET /api/v2/listing-resources/:kind/:ref` for private capabilities and
+review data. The reference is a Pool/Voucher address or a Want/Catalog/Post
+ID. POST to a subpath of that resource to act.
+
+| Subpath | Body |
+| --- | --- |
+| `decision` | `version`, `status` (approved or denied), `reason` for denial, and `confirmSelfReview` when approving one's own work |
+| `resubmit` | Current `version` and `policyVersion` |
+| `discard` | Current `version` |
+| `retire` | `reason` and `acknowledgeBalances` when required |
+| `restore` | `reason` and an optional replacement Voucher `displaySymbol` |
+
+The server checks the current role, assignment and exact pin. A regional
+assignment grants no access to unrelated global-administration endpoints,
+financial actions, or chain signatures. These management reads are private
+and do not change the public detail representation based on session cookies.
 
 ### 15.2 `GET /api/v2/admin/users`
 

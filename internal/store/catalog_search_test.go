@@ -969,7 +969,7 @@ func TestLoadCatalogSearchQueries(t *testing.T) {
 		}
 	}
 	// The voucher vocabulary is offering-derived and visibility-scoped.
-	if !strings.Contains(queries.ListVoucherTagVocabulary, "o.available AND v.active AND v.geo_lat IS NOT NULL") {
+	if !strings.Contains(queries.ListVoucherTagVocabulary, "o.available AND v.active AND v.listing_status = 'approved' AND v.geo_lat IS NOT NULL") {
 		t.Errorf("voucher vocabulary must only count tags a search could return:\n%s",
 			queries.ListVoucherTagVocabulary)
 	}

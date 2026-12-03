@@ -319,12 +319,23 @@ func (a *API) deployTokenHandler(c *echo.Context) error {
 	callerUserID, _ := c.Get("callerUserID").(uint64)
 
 	ctx := c.Request().Context()
+	identity := a.regionalListingIdentity(c, store.ListingVoucher, req.Owner, req.GeoLat, req.GeoLng)
 
 	tx, err := a.store.Pool().Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := a.store.LockListingPolicy(ctx, tx); err != nil {
+		return err
+	}
+	preview, err := a.store.PreviewResourceListingFor(ctx, tx, store.ListingVoucher, req.GeoLat, req.GeoLng, identity, nil)
+	if err != nil {
+		return regionalResourceError(c, err)
+	}
+	if req.ListingPolicyVersion != "" && preview.PolicyVersion != req.ListingPolicyVersion {
+		return listingPreviewConflict(c, preview)
+	}
 
 	// Preserve the existing voucher label check. Only recipient names and
 	// voucher/pool symbols participate in the shared atomic claims.
@@ -365,6 +376,16 @@ func (a *API) deployTokenHandler(c *echo.Context) error {
 	}
 
 	trackingID := uuid.NewString()
+	status := store.ListingApproved
+	if preview.Policy == store.ListingRequiresApproval {
+		if err := a.store.RecordVoucherDeploymentReview(ctx, tx, trackingID, callerUserID, preview); err != nil {
+			return err
+		}
+		status = store.ListingPending
+	}
+	if handled, err := a.recordPoolListingTrust(c, tx, identity.Actor, preview, trackingID); handled || err != nil {
+		return err
+	}
 	native, err := a.store.ReserveVoucherDeploymentSymbols(ctx, tx, trackingID, preferredNative, *displaySymbol, req.DisplaySymbol != nil)
 	if err != nil {
 		return handlePostgresError(c, err)
@@ -420,7 +441,8 @@ func (a *API) deployTokenHandler(c *echo.Context) error {
 		Ok:          true,
 		Description: "Token deploy request accepted",
 		Result: map[string]any{
-			"trackingId": trackingID,
+			"trackingId":    trackingID,
+			"listingStatus": status,
 		},
 	})
 }

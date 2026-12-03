@@ -227,6 +227,15 @@ func (a *API) managedReportByID(c *echo.Context, owner string) error {
 	}
 	defer tx.Rollback(ctx)
 
+	if owner != "" {
+		allowed, err := a.mayManageRegionalLocation(c, tx, store.ListingPost, strconv.FormatUint(id, 10), nil, nil, false)
+		if err != nil {
+			return regionalResourceError(c, err)
+		}
+		if allowed {
+			owner = ""
+		}
+	}
 	report, err := a.store.GetManagedReport(ctx, tx, id, owner)
 	if err != nil {
 		return handlePostgresError(c, err)

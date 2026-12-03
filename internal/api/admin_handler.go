@@ -565,7 +565,7 @@ func (a *API) adminUpdatePoolProfileHandler(c *echo.Context) error {
 	if err != nil {
 		return listingReadError(c, err)
 	}
-	tx, err := a.store.Pool().Begin(ctx)
+	tx, err := a.beginListingWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -615,8 +615,11 @@ func (a *API) adminUpdateVoucherProfileHandler(c *echo.Context) error {
 		return err
 	}
 
+	if err := a.prepareVoucherListingTrust(c, address, req.GeoLat, req.GeoLng); err != nil {
+		return regionalResourceError(c, err)
+	}
 	ctx := c.Request().Context()
-	tx, err := a.store.Pool().Begin(ctx)
+	tx, err := a.beginListingWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -630,25 +633,5 @@ func (a *API) adminUpdateVoucherProfileHandler(c *echo.Context) error {
 		return handlePostgresError(c, err)
 	}
 
-	// The complete detail row is what the authenticated console caches, so the
-	// response can be written straight into that private cache.
-	voucher, handled, err := a.saveVoucherProfile(c, ctx, tx, address, req)
-	if handled || err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-
-	if req.DisplaySymbol != nil {
-		a.marketMapCache.clear()
-	}
-
-	return c.JSON(http.StatusOK, apiresp.OKResponse{
-		Ok:          true,
-		Description: "Voucher profile updated",
-		Result: map[string]any{
-			"voucher": voucher,
-		},
-	})
+	return a.saveRegionalVoucherProfile(c, tx, address, req)
 }

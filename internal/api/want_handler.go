@@ -24,20 +24,21 @@ var (
 
 type (
 	wantWriteRequest struct {
-		Name         string     `json:"name"`
-		Description  string     `json:"description"`
-		LocationName string     `json:"locationName"`
-		GeoLat       float64    `json:"geoLat"`
-		GeoLng       float64    `json:"geoLng"`
-		StartsAt     time.Time  `json:"startsAt"`
-		ExpiresAt    *time.Time `json:"expiresAt"`
-		ImageURL     *string    `json:"imageUrl"`
-		ContactText  *string    `json:"contactText"`
-		ShareEmail   bool       `json:"shareEmail"`
-		SharePhone   bool       `json:"sharePhone"`
-		MarkerIcon   string     `json:"markerIcon"`
-		MarkerColor  string     `json:"markerColor"`
-		Tags         []string   `json:"tags"`
+		Name               string     `json:"name"`
+		Description        string     `json:"description"`
+		LocationName       string     `json:"locationName"`
+		GeoLat             float64    `json:"geoLat"`
+		GeoLng             float64    `json:"geoLng"`
+		StartsAt           time.Time  `json:"startsAt"`
+		ExpiresAt          *time.Time `json:"expiresAt"`
+		ImageURL           *string    `json:"imageUrl"`
+		ContactText        *string    `json:"contactText"`
+		ShareEmail         bool       `json:"shareEmail"`
+		SharePhone         bool       `json:"sharePhone"`
+		MarkerIcon         string     `json:"markerIcon"`
+		MarkerColor        string     `json:"markerColor"`
+		Tags               []string   `json:"tags"`
+		ListingEditVersion string     `json:"listingEditVersion,omitempty"`
 	}
 )
 
@@ -343,7 +344,7 @@ func (a *API) wantCreateHandler(c *echo.Context) error {
 		return respondCatalogSearchError(c, err)
 	}
 	userID, _, _ := getUserClaims(c)
-	return a.saveWant(c, 0, userID, write, true, false)
+	return a.saveWant(c, 0, userID, write, true, false, false, "")
 }
 
 func (a *API) wantUpdateHandler(c *echo.Context) error {
@@ -360,7 +361,7 @@ func (a *API) wantUpdateHandler(c *echo.Context) error {
 		return respondCatalogSearchError(c, err)
 	}
 	userID, _, _ := getUserClaims(c)
-	return a.saveWant(c, id, userID, write, false, false)
+	return a.saveWant(c, id, userID, write, false, false, false, req.ListingEditVersion)
 }
 
 // wantEditHandler returns the complete editor record to the creator or an
@@ -386,7 +387,13 @@ func (a *API) wantEditHandler(c *echo.Context) error {
 		return wantNotFound(c)
 	}
 	if want.OwnerUserID != userID && !store.IsAdministrativeRole(role) {
-		return handleForbiddenError(c, "only the Want creator or an administrator may edit it")
+		ok, err := a.mayManageRegionalLocation(c, tx, store.ListingWant, strconv.FormatUint(id, 10), nil, nil, false)
+		if err != nil {
+			return regionalResourceError(c, err)
+		}
+		if !ok {
+			return handleForbiddenError(c, "only the Want creator or an authorized administrator may edit it")
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return handlePostgresError(c, err)
@@ -415,78 +422,8 @@ func (a *API) wantCanonicalUpdateHandler(c *echo.Context) error {
 	if err != nil {
 		return respondCatalogSearchError(c, err)
 	}
-	userID, _, role := getUserClaims(c)
-	ctx := c.Request().Context()
-	tx, err := a.store.Pool().Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	ownerID, err := a.store.LockWantOwner(ctx, tx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return wantNotFound(c)
-	}
-	if err != nil {
-		return handlePostgresError(c, err)
-	}
-	isOwner := ownerID == userID
-	if !isOwner && !store.IsAdministrativeRole(role) {
-		return handleForbiddenError(c, "only the Want creator or an administrator may edit it")
-	}
-	current, err := a.store.GetWantForEdit(ctx, tx, id)
-	if err != nil {
-		return handlePostgresError(c, err)
-	}
-	if current == nil {
-		return wantNotFound(c)
-	}
-	creator, err := a.store.GetUserByID(ctx, tx, ownerID)
-	if err != nil {
-		return handlePostgresError(c, err)
-	}
-	if isOwner {
-		if err := validateWantProfile(write, creator); err != nil {
-			return respondCatalogSearchError(c, err)
-		}
-	} else {
-		write.ContactPermission = current.ContactPermission
-	}
-	// Extending an expired-but-open Want makes it consume quota again. Apply the
-	// creator's allowance even when an administrator performs the edit; the
-	// operator's own unlimited role must not bypass the creator's limit.
-	now := time.Now()
-	currentlyCounts := current.Status == store.WantStatusOpen &&
-		(current.ExpiresAt == nil || current.ExpiresAt.After(now))
-	nextCounts := current.Status == store.WantStatusOpen &&
-		(write.ExpiresAt == nil || write.ExpiresAt.After(now))
-	if nextCounts && !currentlyCounts {
-		if err := a.store.CheckUserResourceLimit(ctx, tx, ownerID, "wants"); err != nil {
-			return handleResourceLimitError(c, err)
-		}
-	}
-	tags, handled, tagErr := a.ensureTokenTags(c, tx, write.Tags)
-	if handled {
-		return tagErr
-	}
-	write.Tags = tags
-	if err := a.store.UpdateWant(ctx, tx, id, write, false); err != nil {
-		return handlePostgresError(c, err)
-	}
-	if err := a.store.ReplaceWantTags(ctx, tx, id, write.Tags); err != nil {
-		return handlePostgresError(c, err)
-	}
-	want, err := a.store.GetWantForEdit(ctx, tx, id)
-	if err != nil {
-		return handlePostgresError(c, err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return handlePostgresError(c, err)
-	}
-	a.marketMapCache.clear()
-	c.Response().Header().Set("Cache-Control", "private, no-store")
-	return c.JSON(http.StatusOK, apiresp.OKResponse{
-		Ok: true, Description: "Want saved", Result: map[string]any{"want": want},
-	})
+	userID, _, _ := getUserClaims(c)
+	return a.saveWant(c, id, userID, write, false, false, true, req.ListingEditVersion)
 }
 
 func (a *API) wantReopenHandler(c *echo.Context) error {
@@ -503,69 +440,87 @@ func (a *API) wantReopenHandler(c *echo.Context) error {
 		return respondCatalogSearchError(c, err)
 	}
 	userID, _, _ := getUserClaims(c)
-	return a.saveWant(c, id, userID, write, false, true)
+	return a.saveWant(c, id, userID, write, false, true, false, req.ListingEditVersion)
 }
 
-func (a *API) saveWant(c *echo.Context, id, userID uint64, write store.WantWrite, create, reopen bool) error {
+func (a *API) saveWant(c *echo.Context, id, userID uint64, write store.WantWrite, create, reopen, allowStaff bool, expected string) error {
 	ctx := c.Request().Context()
-	tx, err := a.store.Pool().Begin(ctx)
+	tx, err := a.beginListingWrite(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	user, err := a.store.GetUserByID(ctx, tx, userID)
-	if err != nil {
-		return handlePostgresError(c, err)
+	var resource store.RegionalResource
+	var editVersion string
+	var listingStatus store.ListingStatus
+	ownerID := userID
+	if !create {
+		resource, err = a.store.RegionalResource(ctx, tx, store.ListingWant, strconv.FormatUint(id, 10), a.chainID, true)
+		if err != nil {
+			return regionalResourceError(c, err)
+		}
+		current, err := a.store.GetWantForEdit(ctx, tx, id)
+		if err != nil {
+			return handlePostgresError(c, err)
+		}
+		if current == nil {
+			return wantNotFound(c)
+		}
+		ownerID = current.OwnerUserID
+		_, _, role := getUserClaims(c)
+		if ownerID != userID && (!allowStaff || !store.IsAdministrativeRole(role)) {
+			ok := false
+			if allowStaff {
+				ok, err = a.mayManageRegionalLocation(c, tx, store.ListingWant, resource.Ref, &write.GeoLat, &write.GeoLng, true)
+			}
+			if err != nil {
+				return regionalResourceError(c, err)
+			}
+			if !ok {
+				return handleForbiddenError(c, "only the Want creator or an authorized administrator may change it")
+			}
+		}
+		if ownerID != userID {
+			write.ContactPermission = current.ContactPermission
+		}
 	}
-	if err := validateWantProfile(write, user); err != nil {
-		return respondCatalogSearchError(c, err)
+	if ownerID == userID {
+		user, err := a.store.GetUserByID(ctx, tx, userID)
+		if err != nil {
+			return handlePostgresError(c, err)
+		}
+		if err := validateWantProfile(write, user); err != nil {
+			return respondCatalogSearchError(c, err)
+		}
 	}
 	tags, handled, tagErr := a.ensureTokenTags(c, tx, write.Tags)
 	if handled {
 		return tagErr
 	}
 	write.Tags = tags
-	now := time.Now()
-	if reopen && write.ExpiresAt != nil && !write.ExpiresAt.After(now) {
-		return respondCatalogSearchError(c, errors.New("expiresAt must be in the future when reopening a Want"))
-	}
 	if create {
 		if err := a.store.CheckUserResourceLimit(ctx, tx, userID, "wants"); err != nil {
 			return handleResourceLimitError(c, err)
 		}
 		id, err = a.store.CreateWant(ctx, tx, userID, write)
+		if err != nil {
+			return handlePostgresError(c, err)
+		}
+		if err := a.store.ReplaceWantTags(ctx, tx, id, tags); err != nil {
+			return handlePostgresError(c, err)
+		}
+		listingStatus, err = a.beginRegionalResourceListing(c, tx, store.ListingWant, id, strconv.FormatUint(id, 10), &write.GeoLat, &write.GeoLng)
 	} else {
-		ownerID, lockErr := a.store.LockWantOwner(ctx, tx, id)
-		if errors.Is(lockErr, pgx.ErrNoRows) {
-			return wantNotFound(c)
+		listingStatus = resource.Status
+		editVersion, handled, err = a.saveRegionalEdit(c, tx, resource, regionalEditPayload{Want: &write, ReopenWant: reopen}, expected)
+		if handled {
+			return err
 		}
-		if lockErr != nil {
-			return handlePostgresError(c, lockErr)
-		}
-		if ownerID != userID {
-			return handleForbiddenError(c, "only the Want creator may change it")
-		}
-		current, readErr := a.store.GetWant(ctx, tx, id, &userID)
-		if readErr != nil {
-			return handlePostgresError(c, readErr)
-		}
-		currentlyCounts := current != nil && current.Status == store.WantStatusOpen && (current.ExpiresAt == nil || current.ExpiresAt.After(now))
-		nextCounts := reopen || (current != nil && current.Status == store.WantStatusOpen)
-		nextCounts = nextCounts && (write.ExpiresAt == nil || write.ExpiresAt.After(now))
-		if nextCounts && !currentlyCounts {
-			if err := a.store.CheckUserResourceLimit(ctx, tx, userID, "wants"); err != nil {
-				return handleResourceLimitError(c, err)
-			}
-		}
-		err = a.store.UpdateWant(ctx, tx, id, write, reopen)
 	}
 	if err != nil {
-		return handlePostgresError(c, err)
+		return regionalResourceError(c, err)
 	}
-	if err := a.store.ReplaceWantTags(ctx, tx, id, write.Tags); err != nil {
-		return handlePostgresError(c, err)
-	}
-	want, err := a.store.GetWant(ctx, tx, id, &userID)
+	want, err := a.store.GetWantForEdit(ctx, tx, id)
 	if err != nil {
 		return handlePostgresError(c, err)
 	}
@@ -573,11 +528,16 @@ func (a *API) saveWant(c *echo.Context, id, userID uint64, write store.WantWrite
 		return handlePostgresError(c, err)
 	}
 	a.marketMapCache.clear()
+	setPrivateNoStore(c)
 	status := http.StatusOK
 	if create {
 		status = http.StatusCreated
 	}
-	return c.JSON(status, apiresp.OKResponse{Ok: true, Description: "Want saved", Result: map[string]any{"want": want}})
+	result := map[string]any{"want": want, "listingStatus": listingStatus}
+	if editVersion != "" {
+		result["submittedEditVersion"] = editVersion
+	}
+	return c.JSON(status, apiresp.OKResponse{Ok: true, Description: "Want saved", Result: result})
 }
 
 func (a *API) wantCloseHandler(c *echo.Context) error  { return a.finishWant(c, false) }
