@@ -1749,19 +1749,60 @@ SELECT EXISTS (
       AND p.lat BETWEEN -90 AND 90 AND p.lng BETWEEN -180 AND 180
 );
 
--- Match the public-profile identity gate and the messaging recipient lifecycle
--- without returning account contact details or reasons a profile is unavailable.
+-- Classify only addresses on the already paged balance list. Pool names use
+-- the same visibility boundary as the public catalog. Safe contacts come from
+-- the tracker projection rather than a network call for every holder.
 --name: list-voucher-holder-identities
-SELECT lower(u.blockchain_address) AS address,
-       CASE WHEN u.public_profile_enabled THEN
-           COALESCE(CASE WHEN u.public_profile_name THEN NULLIF(btrim(u.name), '') END,
-                    NULLIF(btrim(u.username), ''))
+WITH requested(address) AS (
+    SELECT DISTINCT lower(address) FROM unnest($1::TEXT[]) AS holder(address)
+)
+SELECT h.address,
+       CASE
+           WHEN p.id IS NOT NULL THEN CASE WHEN p.active AND p.listing_status = 'approved' THEN 'pool' ELSE 'address' END
+           WHEN s.safe_address IS NOT NULL THEN 'multisig'
+           WHEN u.id IS NOT NULL THEN 'account'
+           ELSE 'address'
+       END AS kind,
+       CASE
+           WHEN p.active AND p.listing_status = 'approved' THEN COALESCE(NULLIF(btrim(p.display_name), ''), p.name)
+           WHEN u.public_profile_enabled THEN COALESCE(
+               CASE WHEN u.public_profile_name THEN NULLIF(btrim(u.name), '') END,
+               NULLIF(btrim(u.username), ''))
        END AS display_name,
-       u.public_profile_enabled AS has_public_profile
-FROM users u
-WHERE lower(u.blockchain_address) = ANY($1::TEXT[])
-  AND u.status = 'APPROVED'
-  AND NOT account_retiring(u.blockchain_address);
+       COALESCE(u.public_profile_enabled, FALSE) AS has_public_profile,
+       CASE WHEN s.safe_address IS NOT NULL THEN COALESCE(signer_options.can_message, FALSE)
+            ELSE u.id IS NOT NULL AND h.address <> lower($3::TEXT)
+       END AS can_message,
+       COALESCE(signer_options.has_public_profiles, FALSE) AS has_public_signer_profiles
+FROM requested h
+LEFT JOIN pools p ON p.chain_id = $2::BIGINT AND lower(p.address) = h.address
+LEFT JOIN safe_state s ON p.id IS NULL AND s.chain_id = $2::BIGINT AND s.safe_address = h.address
+LEFT JOIN users u ON p.id IS NULL AND s.safe_address IS NULL AND lower(u.blockchain_address) = h.address
+    AND u.status = 'APPROVED' AND NOT account_retiring(u.blockchain_address)
+LEFT JOIN LATERAL (
+    SELECT bool_or(ss.signer <> lower($3::TEXT)) AS can_message,
+           bool_or(signer.public_profile_enabled) AS has_public_profiles
+    FROM safe_signers ss
+    JOIN users signer ON lower(signer.blockchain_address) = ss.signer
+    WHERE ss.chain_id = s.chain_id AND ss.safe_address = s.safe_address
+      AND signer.status = 'APPROVED' AND NOT account_retiring(signer.blockchain_address)
+) signer_options ON s.safe_address IS NOT NULL;
+
+-- Match the public profile chooser fields and visibility rules. No row means
+-- the address is not a known Safe; a known Safe can have an empty profile list.
+--name: voucher-holder-signer-profiles
+SELECT COALESCE(jsonb_agg(jsonb_build_object(
+    'address', u.blockchain_address,
+    'username', u.username,
+    'avatarUrl', CASE WHEN u.public_profile_avatar THEN u.avatar_url END
+) ORDER BY u.id) FILTER (WHERE u.id IS NOT NULL), '[]'::JSONB)
+FROM safe_state s
+LEFT JOIN safe_signers ss ON ss.chain_id = s.chain_id AND ss.safe_address = s.safe_address
+LEFT JOIN users u ON lower(u.blockchain_address) = ss.signer
+    AND u.status = 'APPROVED' AND u.public_profile_enabled AND NOT account_retiring(u.blockchain_address)
+WHERE s.chain_id = $1::BIGINT AND s.safe_address = lower($2::TEXT)
+  AND NOT EXISTS (SELECT 1 FROM pools p WHERE p.chain_id = s.chain_id AND lower(p.address) = s.safe_address)
+GROUP BY s.chain_id, s.safe_address;
 
 --name: list-voucher-metadata-by-addresses
 SELECT address, symbol, display_symbol, COALESCE(display_name, name) AS name, decimals, icon_url, active,

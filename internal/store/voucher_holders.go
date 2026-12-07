@@ -7,6 +7,8 @@ import (
 )
 
 type (
+	VoucherHolderKind string
+
 	VoucherHolderSubject struct {
 		Address  string
 		Symbol   string
@@ -14,9 +16,12 @@ type (
 	}
 
 	VoucherHolderIdentity struct {
-		Address          string
-		DisplayName      *string
-		HasPublicProfile bool
+		Address                 string
+		Kind                    VoucherHolderKind
+		DisplayName             *string
+		HasPublicProfile        bool
+		CanMessage              bool
+		HasPublicSignerProfiles bool
 	}
 
 	// FederationVoucherHolder is chain data only. The server may reuse it across
@@ -26,6 +31,13 @@ type (
 		BalanceRaw string
 		Snapshot   int64
 	}
+)
+
+const (
+	VoucherHolderAccount  VoucherHolderKind = "account"
+	VoucherHolderPool     VoucherHolderKind = "pool"
+	VoucherHolderMultisig VoucherHolderKind = "multisig"
+	VoucherHolderAddress  VoucherHolderKind = "address"
 )
 
 func (pg *Pg) GetVoucherHolderSubject(ctx context.Context, address string, chainID int64) (VoucherHolderSubject, error) {
@@ -40,14 +52,26 @@ func (pg *Pg) RegionalVoucherHolderAccess(ctx context.Context, actor RegionActor
 	return allowed, err
 }
 
-func (pg *Pg) ListVoucherHolderIdentities(ctx context.Context, addresses []string) ([]VoucherHolderIdentity, error) {
+func (pg *Pg) ListVoucherHolderIdentities(ctx context.Context, addresses []string, chainID int64, viewer string) ([]VoucherHolderIdentity, error) {
 	var identities []VoucherHolderIdentity
-	err := pgxscan.Select(ctx, pg.db, &identities, pg.queries.ListVoucherHolderIdentities, addresses)
+	err := pgxscan.Select(ctx, pg.db, &identities, pg.queries.ListVoucherHolderIdentities, addresses, chainID, viewer)
 	return identities, err
+}
+
+func (pg *Pg) VoucherHolderSignerProfiles(ctx context.Context, chainID int64, address string) ([]PublicProfileReference, error) {
+	var profiles []PublicProfileReference
+	err := pg.db.QueryRow(ctx, pg.queries.VoucherHolderSignerProfiles, chainID, address).Scan(&profiles)
+	return profiles, err
 }
 
 func (s *FederationPg) ListVoucherHolderBalances(ctx context.Context, address string, snapshot *int64, afterBalance *string, afterAddress string, limit int) ([]FederationVoucherHolder, error) {
 	var items []FederationVoucherHolder
 	err := pgxscan.Select(ctx, s.db, &items, s.queries.ListVoucherHolderBalances, address, snapshot, afterBalance, afterAddress, limit)
 	return items, err
+}
+
+func (s *FederationPg) VoucherHolderHasBalance(ctx context.Context, address, holder string) (bool, error) {
+	var hasBalance bool
+	err := s.db.QueryRow(ctx, s.queries.VoucherHolderHasBalance, address, holder).Scan(&hasBalance)
+	return hasBalance, err
 }

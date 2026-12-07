@@ -2824,12 +2824,16 @@ viewer. There are up to 20 results per page and no total count.
 
 The normal success envelope has a `result` with `symbol` (the display
 ticker), `decimals`, `items`, and `nextCursor` (string or `null`). Each item has
-an `address`, exact integer-string `balanceRaw`, nullable `displayName`,
-`hasPublicProfile`, and `canMessage`. A display name is returned only when the
-user shares it publicly; a public username can appear in its place. Contacts
+an `address`, exact integer-string `balanceRaw`, `holderKind` (`account`,
+`pool`, `multisig`, or `address`), nullable `displayName`, `hasPublicProfile`,
+and `canMessage`. A display name is the public name of an active approved pool
+or the name a user shares publicly, falling back to their public username.
+Unknown addresses and nonpublic pools have no identity or actions. Contacts
 and other private profile fields are never returned. `canMessage` identifies
-eligible accounts other than the caller; usual messaging consent still
-applies.
+eligible accounts other than the caller, including eligible signers of a known
+multisig. Usual messaging consent still applies. Multisig rows may have
+`hasPublicSignerProfiles: true`; their signer identities are not included in
+the page. Pool and multisig identities are resolved in one local database read.
 
 | Status | Condition |
 |---|---|
@@ -2838,6 +2842,16 @@ applies.
 | 403 | The caller does not have access. |
 | 404 | The voucher is not in the configured chain's catalog. |
 | 503 | Access verification, voucher decimals, or indexed balances are temporarily unavailable. Includes `Retry-After`. |
+
+### 7.17 `GET /api/v2/vouchers/:address/holders/:safeAddress/profiles`
+
+Uses the same access rules as section 7.16 and checks afresh that the multisig
+is known on the configured chain and has a positive indexed balance of this
+voucher. The private, `no-store` response contains `result.profiles` with
+the address, public username and publicly shared avatar of each approved,
+active signer with an enabled public profile. The array is empty when none
+are public. Invalid addresses return 400. Unknown or nonholding multisigs
+return 404. Index or verification failures return 503 with `Retry-After`.
 
 ## 8. Pools
 
@@ -7446,6 +7460,7 @@ Routes marked with * exist only when the related feature is configured: `/api/v2
 | GET | `/api/v2/pools/:address/reviews` | Public |
 | GET | `/api/v2/vouchers/:address/reviews/me` | User session |
 | GET | `/api/v2/vouchers/:address/holders` | Active approved owner, owning Safe signer, global administrator, or in-scope Regional Admin |
+| GET | `/api/v2/vouchers/:address/holders/:safeAddress/profiles` | Same as voucher holders, for a known multisig currently holding the voucher |
 | PUT | `/api/v2/vouchers/:address/reviews/me` | User session |
 | PUT | `/api/v2/vouchers/:address/reviews/:id/reply` | User session |
 | POST | `/api/v2/vouchers/:address/reviews/:id/flag` | User session |

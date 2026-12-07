@@ -80,4 +80,14 @@ func TestVoucherHolderBalancePaginationDB(t *testing.T) {
 	var plan []string
 	require.NoError(t, pgxscan.Select(ctx, tx, &plan, "EXPLAIN (COSTS OFF) "+query.Query, token, nil, nil, "", 21))
 	require.Contains(t, strings.Join(plan, "\n"), "voucher_holder_transfer_contract_idx")
+
+	hasBalance := queries["voucher-holder-has-balance"]
+	require.NotNil(t, hasBalance)
+	for holder, want := range map[string]bool{strings.ToUpper(alpha): true, charlie: false, dust: true} {
+		var positive bool
+		require.NoError(t, tx.QueryRow(ctx, hasBalance.Query, token, holder).Scan(&positive))
+		require.Equal(t, want, positive, holder)
+	}
+	require.NoError(t, pgxscan.Select(ctx, tx, &plan, "EXPLAIN (COSTS OFF) "+hasBalance.Query, token, alpha))
+	require.Contains(t, strings.Join(plan, "\n"), "voucher_holder_transfer_contract_idx")
 }

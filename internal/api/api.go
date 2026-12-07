@@ -341,6 +341,7 @@ func New(o APIOpts) *API {
 	apiGroup.POST("/pools/:address/listing-review/discard", a.poolListingDiscardHandler, a.requireUserAuth())
 	apiGroup.GET("/vouchers/:address/info", a.voucherInfoHandler, a.requireUserAuth())
 	apiGroup.GET("/vouchers/:address/holders", a.voucherHoldersHandler, a.requireUserAuth())
+	apiGroup.GET("/vouchers/:address/holders/:safeAddress/profiles", a.voucherHolderSignerProfilesHandler, a.requireUserAuth())
 	apiGroup.GET("/pools/:address/info", a.poolInfoHandler, a.requireUserAuth())
 	apiGroup.GET("/wants/:id/contact", a.wantContactHandler, a.requireUserAuth())
 	apiGroup.GET("/wants/:id/edit", a.wantEditHandler, a.requireUserAuth())
