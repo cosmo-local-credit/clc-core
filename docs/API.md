@@ -2789,6 +2789,56 @@ Status `200`, description `Voucher retired`. The `result` is `null`. The respons
 | 404 | `E03` | The voucher does not exist. |
 | 409 | `E16` | The voucher is already retired. The server checks this before the owner check. |
 
+### 7.16 `GET /api/v2/vouchers/:address/holders`
+
+**Access:** An active, approved user session with one of these grants:
+
+- Current on-chain voucher owner or current signer of the owning Safe.
+- Global Admin or Superadmin.
+- Regional Admin assigned to the active region of the voucher's current pin.
+  For active, approved vouchers, the saved profile location of the current
+  on-chain owner or any current signer of the owning Safe can also qualify.
+  Each qualifying point must resolve to exactly one active region.
+
+Owner-dependent grants use ownership and Safe membership verified at the same
+chain head through direct chain reads. Holders does not call the Safe
+Transaction Service. Assignments, scope and authorization are checked for each page,
+including cached balance pages. Service tokens and stale catalog ownership
+do not grant access. These read grants do not widen existing listing visibility
+or confer editing rights. Responses use `Cache-Control: private, no-store`.
+
+The protected `GET /api/v2/vouchers/:address/info` response includes a boolean
+`result.canViewHolders` for active, approved staff sessions viewing a voucher on
+the configured chain. It is a UI hint. The holder endpoint still authorizes each
+request independently. Public voucher responses omit this field.
+
+Returns positive indexed balances for the voucher on the configured chain,
+including issuer stock and balances at contract addresses. Failed transfers
+and the zero address do not count. Results are ordered by raw balance
+descending, then lowercase wallet address ascending. Indexing may lag the
+chain, and repeated balance pages can be cached briefly on the server.
+
+The optional opaque `cursor` is the previous page's `nextCursor`. It keeps
+the same indexed transfer watermark and is scoped to the voucher, chain, and
+viewer. There are up to 20 results per page and no total count.
+
+The normal success envelope has a `result` with `symbol` (the display
+ticker), `decimals`, `items`, and `nextCursor` (string or `null`). Each item has
+an `address`, exact integer-string `balanceRaw`, nullable `displayName`,
+`hasPublicProfile`, and `canMessage`. A display name is returned only when the
+user shares it publicly; a public username can appear in its place. Contacts
+and other private profile fields are never returned. `canMessage` identifies
+eligible accounts other than the caller; usual messaging consent still
+applies.
+
+| Status | Condition |
+|---|---|
+| 400 | Invalid address or cursor. |
+| 401 | No valid user session. |
+| 403 | The caller does not have access. |
+| 404 | The voucher is not in the configured chain's catalog. |
+| 503 | Access verification, voucher decimals, or indexed balances are temporarily unavailable. Includes `Retry-After`. |
+
 ## 8. Pools
 
 A pool is a swap pool contract. The pool catalog reads are public. The pool profile write needs a user session.
@@ -7395,6 +7445,7 @@ Routes marked with * exist only when the related feature is configured: `/api/v2
 | GET | `/api/v2/pools/:address/offerings` | Public |
 | GET | `/api/v2/pools/:address/reviews` | Public |
 | GET | `/api/v2/vouchers/:address/reviews/me` | User session |
+| GET | `/api/v2/vouchers/:address/holders` | Active approved owner, owning Safe signer, global administrator, or in-scope Regional Admin |
 | PUT | `/api/v2/vouchers/:address/reviews/me` | User session |
 | PUT | `/api/v2/vouchers/:address/reviews/:id/reply` | User session |
 | POST | `/api/v2/vouchers/:address/reviews/:id/flag` | User session |

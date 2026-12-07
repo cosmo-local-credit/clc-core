@@ -1712,6 +1712,57 @@ WHERE keystore_id = (SELECT id FROM keystore WHERE public_key = $1)
 -- Serves the token metadata previously joined from federation tables
 -- (chain_data_v2.tokens / sarafu_network.vouchers) — the local catalog is the
 -- single home for living voucher attributes.
+--name: voucher-holder-subject
+SELECT v.address, COALESCE(NULLIF(v.display_symbol, ''), v.symbol, '') AS symbol, v.decimals
+FROM vouchers v
+WHERE lower(v.address) = lower($1::TEXT) AND v.chain_id = $2::BIGINT;
+
+-- Staff access to holder balances is independent from listing management.
+-- Only the voucher's pin can grant scoped staff access to a hidden listing.
+-- Match regional-covering-regions, including the antimeridian and the rule
+-- that an ambiguous shared boundary cannot grant regional authority.
+--name: regional-voucher-holder-access
+WITH subject AS (
+    SELECT geo_lat, geo_lng, active, listing_status FROM vouchers
+    WHERE chain_id = $3::BIGINT AND lower(address) = lower($4::TEXT)
+), points AS (
+    SELECT s.geo_lat AS lat, s.geo_lng AS lng FROM subject s
+    UNION
+    SELECT u.geo_lat, u.geo_lng FROM users u CROSS JOIN subject s
+    WHERE s.active AND s.listing_status = 'approved'
+      AND lower(u.blockchain_address) = ANY($5::TEXT[])
+)
+SELECT EXISTS (
+    SELECT 1 FROM users actor
+    CROSS JOIN points p
+    CROSS JOIN LATERAL (
+        SELECT min(r.id) AS region_id FROM marketplace_regions r
+        WHERE r.active AND (
+            ST_Covers(r.boundary, ST_SetSRID(ST_MakePoint(p.lng, p.lat), 4326))
+            OR (ABS(p.lng) = 180 AND ST_Covers(r.boundary, ST_SetSRID(ST_MakePoint(-p.lng, p.lat), 4326)))
+        )
+        HAVING count(*) = 1
+    ) covering
+    JOIN marketplace_region_assignments a ON a.region_id = covering.region_id AND a.user_id = actor.id
+    WHERE actor.id = $1::BIGINT AND lower(actor.blockchain_address) = lower($2::TEXT)
+      AND actor.role = 'REGIONAL_ADMIN' AND actor.status = 'APPROVED' AND NOT user_retiring(actor.id)
+      AND p.lat BETWEEN -90 AND 90 AND p.lng BETWEEN -180 AND 180
+);
+
+-- Match the public-profile identity gate and the messaging recipient lifecycle
+-- without returning account contact details or reasons a profile is unavailable.
+--name: list-voucher-holder-identities
+SELECT lower(u.blockchain_address) AS address,
+       CASE WHEN u.public_profile_enabled THEN
+           COALESCE(CASE WHEN u.public_profile_name THEN NULLIF(btrim(u.name), '') END,
+                    NULLIF(btrim(u.username), ''))
+       END AS display_name,
+       u.public_profile_enabled AS has_public_profile
+FROM users u
+WHERE lower(u.blockchain_address) = ANY($1::TEXT[])
+  AND u.status = 'APPROVED'
+  AND NOT account_retiring(u.blockchain_address);
+
 --name: list-voucher-metadata-by-addresses
 SELECT address, symbol, display_symbol, COALESCE(display_name, name) AS name, decimals, icon_url, active,
     voucher_value::text AS voucher_value, voucher_uoa

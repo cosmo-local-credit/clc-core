@@ -174,6 +174,7 @@ func (a *API) storageTokenHandler(c *echo.Context) error {
 //	"callerUserID"  → uint64 user id (user callers only)
 //	"callerAddress" → lowercase Ethereum address
 //	"callerRole"    → "USER", "REGIONAL_ADMIN", "ADMIN", "SUPERADMIN", or "SERVICE"
+//	"callerStatus" → the account’s current approval status (user callers only)
 //	"callerLifecycle" → the account's retirement state (user callers only)
 func (a *API) flexibleAuthMiddleware() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
@@ -299,6 +300,7 @@ func (a *API) verifyUserCredential(c *echo.Context, claims *UserJWTClaims) calle
 	c.Set("callerUserID", claims.UserID)
 	c.Set("callerAddress", common.HexToAddress(claims.EthereumAddress).Hex())
 	c.Set("callerRole", role)
+	c.Set("callerStatus", access.Status)
 	c.Set("callerLifecycle", lifecycle)
 	c.Set("callerClosesAt", access.ClosesAt)
 	return callerVerified

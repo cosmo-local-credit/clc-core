@@ -19,6 +19,7 @@ type (
 		ListUserTokenHoldings               string `query:"list-user-token-holdings"`
 		ListUserTokenHoldingsNext           string `query:"list-user-token-holdings-next"`
 		ListUserTokenHoldingsPrevious       string `query:"list-user-token-holdings-prev"`
+		ListVoucherHolderBalances           string `query:"list-voucher-holder-balances"`
 		ListUserTokenBalances               string `query:"list-user-token-balances"`
 		AccountActivityCounts               string `query:"account-activity-counts"`
 		ListUserTransferHistory             string `query:"list-user-transfer-history"`
@@ -43,6 +44,7 @@ type (
 		ListUserTokenHoldings(context.Context, string, uint64) ([]FederationTokenBalance, error)
 		ListUserTokenHoldingsNext(context.Context, string, uint64, uint64) ([]FederationTokenBalance, error)
 		ListUserTokenHoldingsPrevious(context.Context, string, uint64, uint64) ([]FederationTokenBalance, error)
+		ListVoucherHolderBalances(context.Context, string, *int64, *string, string, int) ([]FederationVoucherHolder, error)
 		ListUserTokenBalances(context.Context, string, []string) ([]FederationTokenBalance, error)
 		AccountActivityCounts(context.Context, string) (AccountActivityCounts, error)
 		ListUserTransferHistory(context.Context, string, uint64) ([]FederationTransfer, error)
