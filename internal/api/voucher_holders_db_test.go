@@ -19,6 +19,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func newVoucherHolderWarehouse(t *testing.T, a *API, voucher common.Address) store.FederationStore {
+	t.Helper()
+	db := a.store.Pool()
+	schema := "holders_" + strings.ToLower(voucher.Hex()[2:16])
+	quoted := pgx.Identifier{schema}.Sanitize()
+	_, err := db.Exec(t.Context(), "CREATE SCHEMA "+quoted)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := db.Exec(context.Background(), "DROP SCHEMA "+quoted+" CASCADE")
+		require.NoError(t, err)
+	})
+	dsn, err := url.Parse(os.Getenv("CORE_TEST_DSN"))
+	require.NoError(t, err)
+	params := dsn.Query()
+	params.Set("search_path", schema)
+	dsn.RawQuery = params.Encode()
+	fed, err := store.NewFederationStore(store.FederationStoreOpts{
+		Logg: a.logg, DSN: dsn.String(), QueriesFolderPath: "../../federated_queries.sql",
+	})
+	require.NoError(t, err)
+	t.Cleanup(fed.Close)
+	a.federationStore = fed
+	_, err = fed.Pool().Exec(t.Context(), `
+		CREATE TABLE tx(id BIGINT PRIMARY KEY, success BOOLEAN);
+		CREATE TABLE token_transfer(id BIGINT PRIMARY KEY, tx_id BIGINT, contract_address TEXT,
+			transfer_value NUMERIC, sender_address TEXT, recipient_address TEXT);
+		INSERT INTO tx (id, success) VALUES (1,true);
+	`)
+	require.NoError(t, err)
+	return fed
+}
+
 func TestVoucherHoldersOwnerBoundaryDB(t *testing.T) {
 	a, superToken := newAdminAPI(t)
 	require.Nil(t, a.safeProxy, "Holders must work without a Safe Transaction Service")
@@ -57,32 +89,7 @@ func TestVoucherHoldersOwnerBoundaryDB(t *testing.T) {
 
 	// Test the actual endpoint, named SQL and warehouse driver without
 	// creating any live transfers or relying on indexed fixture addresses.
-	schema := "holders_" + strings.ToLower(voucher.Hex()[2:16])
-	quoted := pgx.Identifier{schema}.Sanitize()
-	_, err = db.Exec(ctx, "CREATE SCHEMA "+quoted)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, err := db.Exec(context.Background(), "DROP SCHEMA "+quoted+" CASCADE")
-		require.NoError(t, err)
-	})
-	dsn, err := url.Parse(os.Getenv("CORE_TEST_DSN"))
-	require.NoError(t, err)
-	params := dsn.Query()
-	params.Set("search_path", schema)
-	dsn.RawQuery = params.Encode()
-	fed, err := store.NewFederationStore(store.FederationStoreOpts{
-		Logg: a.logg, DSN: dsn.String(), QueriesFolderPath: "../../federated_queries.sql",
-	})
-	require.NoError(t, err)
-	t.Cleanup(fed.Close)
-	a.federationStore = fed
-	_, err = fed.Pool().Exec(ctx, `
-		CREATE TABLE tx(id BIGINT PRIMARY KEY, success BOOLEAN);
-		CREATE TABLE token_transfer(id BIGINT PRIMARY KEY, tx_id BIGINT, contract_address TEXT,
-			transfer_value NUMERIC, sender_address TEXT, recipient_address TEXT);
-		INSERT INTO tx VALUES (1,true);
-	`)
-	require.NoError(t, err)
+	fed := newVoucherHolderWarehouse(t, a, voucher)
 	_, err = fed.Pool().Exec(ctx, `
 		INSERT INTO token_transfer VALUES
 			(1, 1, $1, 1000, $2, $3), (2, 1, $1, 999, $2, $4), (3, 1, $1, 998, $2, $5)
@@ -162,6 +169,7 @@ func TestVoucherHoldersOwnerBoundaryDB(t *testing.T) {
 
 	requestPage("", "", http.StatusUnauthorized)
 	requestPage(holderToken, "", http.StatusForbidden)
+	require.Equal(t, http.StatusForbidden, roleHTTP(t, a, holderToken, http.MethodGet, path+"/"+safeAddress.Hex()+"/profiles", "").Code)
 	requestPage(ownerToken, "?cursor=not-a-cursor", http.StatusBadRequest)
 	missingPath := "/api/v2/vouchers/" + external.Hex() + "/holders"
 	require.Equal(t, http.StatusNotFound, roleHTTP(t, a, adminToken, http.MethodGet, missingPath, "").Code)
@@ -170,10 +178,10 @@ func TestVoucherHoldersOwnerBoundaryDB(t *testing.T) {
 	require.Equal(t, "HOLDR", page.Symbol)
 	require.Equal(t, 6, page.Decimals)
 	require.Len(t, page.Items, 20)
-	require.Equal(t, voucherHolderItem{Address: holder.EthereumAddress, BalanceRaw: "1000", DisplayName: &username,
+	require.Equal(t, voucherHolderItem{Address: holder.EthereumAddress, BalanceRaw: "1000", HolderKind: store.VoucherHolderAccount, DisplayName: &username,
 		CanMessage: true, HasPublicProfile: true}, page.Items[0])
 	require.False(t, page.Items[1].CanMessage, "owners cannot message themselves")
-	require.Equal(t, voucherHolderItem{Address: external.Hex(), BalanceRaw: "998"}, page.Items[2])
+	require.Equal(t, voucherHolderItem{Address: external.Hex(), BalanceRaw: "998", HolderKind: store.VoucherHolderAddress}, page.Items[2])
 	require.NotNil(t, page.NextCursor)
 	cursor := "?" + url.Values{"cursor": {*page.NextCursor}}.Encode()
 	require.Len(t, requestPage(ownerToken, cursor, http.StatusOK).Items, 3)
@@ -345,4 +353,129 @@ func TestVoucherHoldersOwnerBoundaryDB(t *testing.T) {
 	requestPage(regionalToken, regionalCursor, http.StatusForbidden)
 	setRoleDirectly(t, a, admin.ID, "USER")
 	requestPage(adminToken, "", http.StatusForbidden)
+}
+
+func TestVoucherHolderContractIdentitiesDB(t *testing.T) {
+	a, _ := newAdminAPI(t)
+	a.chainID = 100
+	require.Nil(t, a.safeProxy)
+	require.Nil(t, a.chainProvider, "classification and signer profiles use the local projection")
+	ctx := t.Context()
+	db := a.store.Pool()
+	viewer := seedRoleTestUser(t, a, randomAddress(t), "ADMIN", "APPROVED")
+	signer := seedRoleTestUser(t, a, randomAddress(t), "USER", "APPROVED")
+	privateSigner := seedRoleTestUser(t, a, randomAddress(t), "USER", "APPROVED")
+	t.Cleanup(func() { cleanupRoleTestUsers(t, a) })
+	token, err := a.generateUserToken(viewer)
+	require.NoError(t, err)
+	mutate := func(sql string, args ...any) {
+		t.Helper()
+		_, err := db.Exec(ctx, sql, args...)
+		require.NoError(t, err)
+	}
+	name := "signer-" + strings.ToLower(signer.EthereumAddress[2:12])
+	mutate(`UPDATE users SET public_profile_enabled=FALSE WHERE id IN ($1,$2)`, viewer.ID, privateSigner.ID)
+	mutate(`UPDATE users SET username=$2, public_profile_enabled=TRUE, public_profile_avatar=FALSE,
+		avatar_url='https://storage.example/hidden.webp' WHERE id=$1`, signer.ID, name)
+
+	voucher := common.HexToAddress(randomAddress(t))
+	pool, pendingPool, safe := randomAddress(t), randomAddress(t), randomAddress(t)
+	foreignSafe, emptySafe, selfOnlySafe := randomAddress(t), randomAddress(t), randomAddress(t)
+	mutate(`INSERT INTO vouchers (chain_id,address,owner_address,name,symbol,display_symbol,decimals)
+		VALUES (100,$1,$2,'Identity fixture','CHAIN','HIDT',6)`, voucher.Hex(), viewer.EthereumAddress)
+	mutate(`INSERT INTO pools (chain_id,address,owner_address,name,display_name,symbol,active,listing_status)
+		VALUES (100,$1,$3,'Raw pool name','Public Pool','HIP',TRUE,'approved'),
+			(100,$2,$3,'Hidden Pool','Private name','HIH',TRUE,'pending')`, pool, pendingPool, safe)
+	mutate(`INSERT INTO safe_state (chain_id,safe_address,threshold,block_number,log_index) VALUES
+		(100,lower($1),1,1,0), (42220,lower($2),1,1,0), (100,lower($3),1,1,0), (100,lower($4),1,1,0)`,
+		safe, foreignSafe, emptySafe, selfOnlySafe)
+	mutate(`INSERT INTO safe_signers (chain_id,safe_address,signer) VALUES
+		(100,lower($1),lower($5)), (100,lower($1),lower($6)), (100,lower($1),lower($7)),
+		(42220,lower($2),lower($5)), (100,lower($3),lower($5)), (100,lower($4),lower($6))`,
+		safe, foreignSafe, emptySafe, selfOnlySafe, signer.EthereumAddress, viewer.EthereumAddress, privateSigner.EthereumAddress)
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, err := db.Exec(ctx, `DELETE FROM safe_state WHERE safe_address=ANY($1::TEXT[])`, []string{
+			strings.ToLower(safe), strings.ToLower(foreignSafe), strings.ToLower(emptySafe), strings.ToLower(selfOnlySafe),
+		})
+		require.NoError(t, err)
+		_, err = db.Exec(ctx, `DELETE FROM pools WHERE address=ANY($1::TEXT[])`, []string{pool, pendingPool})
+		require.NoError(t, err)
+		_, err = db.Exec(ctx, `DELETE FROM vouchers WHERE address=$1`, voucher.Hex())
+		require.NoError(t, err)
+	})
+
+	fed := newVoucherHolderWarehouse(t, a, voucher)
+	zero := (common.Address{}).Hex()
+	_, err = fed.Pool().Exec(ctx, `INSERT INTO token_transfer VALUES
+		(1,1,$1,6,$2,$3),(2,1,$1,5,$2,$4),(3,1,$1,4,$2,$5),
+		(4,1,$1,3,$2,$6),(5,1,$1,2,$2,$7),(6,1,$1,1,$2,$8)`,
+		voucher.Hex(), zero, pool, safe, pendingPool, foreignSafe, selfOnlySafe, viewer.EthereumAddress)
+	require.NoError(t, err)
+	path := "/api/v2/vouchers/" + voucher.Hex() + "/holders"
+	type row struct {
+		Address                 string
+		HolderKind              store.VoucherHolderKind
+		DisplayName             *string
+		CanMessage              bool
+		HasPublicProfile        bool
+		HasPublicSignerProfiles bool
+	}
+	readHolders := func() []row {
+		t.Helper()
+		response := roleHTTP(t, a, token, http.MethodGet, path, "")
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		var body struct{ Result struct{ Items []row } }
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+		return body.Result.Items
+	}
+	poolName := "Public Pool"
+	require.Equal(t, []row{
+		{Address: pool, HolderKind: store.VoucherHolderPool, DisplayName: &poolName},
+		{Address: safe, HolderKind: store.VoucherHolderMultisig, CanMessage: true, HasPublicSignerProfiles: true},
+		{Address: pendingPool, HolderKind: store.VoucherHolderAddress},
+		{Address: foreignSafe, HolderKind: store.VoucherHolderAddress},
+		{Address: selfOnlySafe, HolderKind: store.VoucherHolderMultisig},
+		{Address: viewer.EthereumAddress, HolderKind: store.VoucherHolderAccount},
+	}, readHolders())
+	profilesPath := func(address string) string { return path + "/" + address + "/profiles" }
+	require.Equal(t, http.StatusUnauthorized, roleHTTP(t, a, "", http.MethodGet, profilesPath(safe), "").Code)
+	require.Equal(t, http.StatusBadRequest, roleHTTP(t, a, token, http.MethodGet, profilesPath("invalid"), "").Code)
+	for _, addr := range []string{pool, emptySafe, foreignSafe} {
+		require.Equal(t, http.StatusNotFound, roleHTTP(t, a, token, http.MethodGet, profilesPath(addr), "").Code)
+	}
+	readProfiles := func() []store.PublicProfileReference {
+		t.Helper()
+		response := roleHTTP(t, a, token, http.MethodGet, profilesPath(strings.ToLower(safe)), "")
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		require.Equal(t, "private, no-store", response.Header().Get("Cache-Control"))
+		require.NotContains(t, response.Body.String(), "hidden.webp")
+		var body struct {
+			Result struct {
+				Profiles []store.PublicProfileReference
+			}
+		}
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+		require.NotNil(t, body.Result.Profiles)
+		return body.Result.Profiles
+	}
+	require.Equal(t, []store.PublicProfileReference{{Address: signer.EthereumAddress, Username: &name}}, readProfiles())
+	for range cap(a.voucherHolderSlots) {
+		a.voucherHolderSlots <- struct{}{}
+	}
+	busy := roleHTTP(t, a, token, http.MethodGet, profilesPath(safe), "")
+	for range cap(a.voucherHolderSlots) {
+		<-a.voucherHolderSlots
+	}
+	require.Equal(t, http.StatusServiceUnavailable, busy.Code)
+	require.NotEmpty(t, busy.Header().Get("Retry-After"))
+	mutate(`UPDATE users SET public_profile_enabled=FALSE WHERE id=$1`, signer.ID)
+	require.Empty(t, readProfiles())
+	require.False(t, readHolders()[1].HasPublicSignerProfiles, "published balances do not cache private profile settings")
+	mutate(`DELETE FROM safe_signers WHERE chain_id=100 AND safe_address=lower($1) AND signer<>lower($2)`, safe, viewer.EthereumAddress)
+	require.False(t, readHolders()[1].CanMessage, "do not message yourself when you are the only remaining signer")
+	_, err = fed.Pool().Exec(ctx, `INSERT INTO token_transfer VALUES (7,1,$1,5,lower($2),$3)`, voucher.Hex(), safe, zero)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusNotFound, roleHTTP(t, a, token, http.MethodGet, profilesPath(safe), "").Code,
+		"an earlier balance page cannot grant profile access after the Safe sends its entire holding")
 }

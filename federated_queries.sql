@@ -198,6 +198,18 @@ WHERE h.balance > 0
 ORDER BY h.balance DESC, h.address ASC
 LIMIT $5::BIGINT;
 
+-- Validate a single holder on demand without rebuilding or sorting a page of
+-- balances. Use the same transfer ordering and address normalization as the
+-- holder list, including self-transfers cancelling out.
+--name: voucher-holder-has-balance
+SELECT COALESCE(SUM(
+    CASE WHEN lower(tt.recipient_address) = lower($2::TEXT) THEN tt.transfer_value ELSE 0 END
+    - CASE WHEN lower(tt.sender_address) = lower($2::TEXT) THEN tt.transfer_value ELSE 0 END
+), 0) > 0
+FROM token_transfer tt JOIN tx ON tx.id = tt.tx_id
+WHERE tt.contract_address = $1::TEXT AND tx.success
+  AND (lower(tt.recipient_address) = lower($2::TEXT) OR lower(tt.sender_address) = lower($2::TEXT));
+
 -- Transfer history ----------------------------------------------------------
 -- Each on-chain transfer yields at most one row for a given holder — an IN row
 -- when they are the recipient (self-transfers included) or an OUT row when they

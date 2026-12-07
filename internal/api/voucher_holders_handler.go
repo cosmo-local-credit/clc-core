@@ -45,11 +45,13 @@ type (
 	}
 
 	voucherHolderItem struct {
-		Address          string  `json:"address"`
-		BalanceRaw       string  `json:"balanceRaw"`
-		DisplayName      *string `json:"displayName"`
-		CanMessage       bool    `json:"canMessage"`
-		HasPublicProfile bool    `json:"hasPublicProfile"`
+		Address                 string                  `json:"address"`
+		BalanceRaw              string                  `json:"balanceRaw"`
+		HolderKind              store.VoucherHolderKind `json:"holderKind"`
+		DisplayName             *string                 `json:"displayName"`
+		CanMessage              bool                    `json:"canMessage"`
+		HasPublicProfile        bool                    `json:"hasPublicProfile"`
+		HasPublicSignerProfiles bool                    `json:"hasPublicSignerProfiles,omitempty"`
 	}
 
 	voucherHolderPage struct {
@@ -241,20 +243,47 @@ func voucherHoldersUnavailable(c *echo.Context, description string) error {
 	})
 }
 
-func (a *API) voucherHoldersHandler(c *echo.Context) error {
+func (a *API) voucherHolderReadAddress(c *echo.Context) (string, bool, error) {
 	setPrivateNoStore(c)
-	actor := regionActor(c)
-	_, callerAddress, role := getUserClaims(c)
 	if !hasActiveVoucherHolderSession(c) {
-		return handleForbiddenError(c, "an active approved account is required")
+		return "", true, handleForbiddenError(c, "an active approved account is required")
 	}
 	address, handled, err := adminUserAddress(c)
 	if handled || err != nil {
-		return err
+		return "", handled, err
 	}
 	if a.chainID <= 0 {
-		return voucherHoldersUnavailable(c, "Could not verify voucher ownership. Please retry.")
+		return "", true, voucherHoldersUnavailable(c, "Could not verify voucher ownership. Please retry.")
 	}
+	return address, false, nil
+}
+
+func (a *API) voucherHolderReadSubject(c *echo.Context, address string) (*store.VoucherHolderSubject, *big.Int, error) {
+	ctx := c.Request().Context()
+	subject, err := a.store.GetVoucherHolderSubject(ctx, address, a.chainID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, voucherProfileNotFoundError(c)
+	}
+	if err != nil {
+		return nil, nil, handlePostgresError(c, err)
+	}
+	_, _, role := getUserClaims(c)
+	head, err := a.authorizeVoucherHolders(ctx, subject.Address, regionActor(c), role)
+	if errors.Is(err, errVoucherHolderAccessDenied) {
+		return nil, nil, handleForbiddenError(c, err.Error())
+	}
+	if err != nil {
+		return nil, nil, voucherHoldersUnavailable(c, "Could not verify access to voucher holders. Please retry.")
+	}
+	return &subject, head, nil
+}
+
+func (a *API) voucherHoldersHandler(c *echo.Context) error {
+	address, handled, err := a.voucherHolderReadAddress(c)
+	if handled || err != nil {
+		return err
+	}
+	_, callerAddress, _ := getUserClaims(c)
 	scopeHash := sha256.Sum256(fmt.Appendf(nil, "%d:%s:%s", a.chainID, strings.ToLower(address), strings.ToLower(callerAddress)))
 	scope := hex.EncodeToString(scopeHash[:16])
 	cursor, err := parseVoucherHolderCursor(c.QueryParam("cursor"), scope)
@@ -264,22 +293,11 @@ func (a *API) voucherHoldersHandler(c *echo.Context) error {
 		})
 	}
 	ctx := c.Request().Context()
-	subject, err := a.store.GetVoucherHolderSubject(ctx, address, a.chainID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return voucherProfileNotFoundError(c)
+	subject, head, err := a.voucherHolderReadSubject(c, address)
+	if subject == nil || err != nil {
+		return err
 	}
-	if err != nil {
-		return handlePostgresError(c, err)
-	}
-
-	head, err := a.authorizeVoucherHolders(ctx, subject.Address, actor, role)
-	if errors.Is(err, errVoucherHolderAccessDenied) {
-		return handleForbiddenError(c, err.Error())
-	}
-	if err != nil {
-		return voucherHoldersUnavailable(c, "Could not verify access to voucher holders. Please retry.")
-	}
-	decimals, err := a.voucherHolderDecimals(ctx, subject, head)
+	decimals, err := a.voucherHolderDecimals(ctx, *subject, head)
 	if err != nil {
 		return voucherHoldersUnavailable(c, "Could not read voucher decimals. Please retry.")
 	}
@@ -312,7 +330,7 @@ func (a *API) voucherHoldersHandler(c *echo.Context) error {
 		for _, row := range rows {
 			addresses = append(addresses, row.Address)
 		}
-		identities, err := a.store.ListVoucherHolderIdentities(ctx, addresses)
+		identities, err := a.store.ListVoucherHolderIdentities(ctx, addresses, a.chainID, callerAddress)
 		if err != nil {
 			return handlePostgresError(c, err)
 		}
@@ -322,15 +340,78 @@ func (a *API) voucherHoldersHandler(c *echo.Context) error {
 		}
 		for _, row := range rows {
 			identity, found := byAddress[row.Address]
+			if !found {
+				identity.Kind = store.VoucherHolderAddress
+			}
 			page.Items = append(page.Items, voucherHolderItem{
-				Address: common.HexToAddress(row.Address).Hex(), BalanceRaw: row.BalanceRaw,
-				DisplayName: identity.DisplayName, HasPublicProfile: identity.HasPublicProfile,
-				CanMessage: found && !strings.EqualFold(row.Address, callerAddress),
+				Address:                 common.HexToAddress(row.Address).Hex(),
+				BalanceRaw:              row.BalanceRaw,
+				HolderKind:              identity.Kind,
+				DisplayName:             identity.DisplayName,
+				HasPublicProfile:        identity.HasPublicProfile,
+				CanMessage:              identity.CanMessage,
+				HasPublicSignerProfiles: identity.HasPublicSignerProfiles,
 			})
 		}
 	}
 	return c.JSON(http.StatusOK, apiresp.OKResponse{
 		Ok: true, Description: "Indexed voucher holders",
 		Result: map[string]any{"symbol": page.Symbol, "decimals": page.Decimals, "items": page.Items, "nextCursor": page.NextCursor},
+	})
+}
+
+func voucherHolderNotFound(c *echo.Context) error {
+	return c.JSON(http.StatusNotFound, apiresp.ErrResponse{
+		Ok: false, ErrCode: apiresp.ErrCodeNotFound, Description: "Voucher holder not found",
+	})
+}
+
+func (a *API) voucherHolderSignerProfilesHandler(c *echo.Context) error {
+	address, handled, err := a.voucherHolderReadAddress(c)
+	if handled || err != nil {
+		return err
+	}
+	safeAddress := c.Param("safeAddress")
+	if !common.IsHexAddress(safeAddress) || common.HexToAddress(safeAddress) == (common.Address{}) {
+		return c.JSON(http.StatusBadRequest, apiresp.ErrResponse{
+			Ok: false, ErrCode: apiresp.ErrCodeValidationFailed, Description: "Invalid multisig address",
+		})
+	}
+	subject, _, err := a.voucherHolderReadSubject(c, address)
+	if subject == nil || err != nil {
+		return err
+	}
+	ctx := c.Request().Context()
+	profiles, err := a.store.VoucherHolderSignerProfiles(ctx, a.chainID, safeAddress)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return voucherHolderNotFound(c)
+	}
+	if err != nil {
+		return handlePostgresError(c, err)
+	}
+	if a.federationStore == nil {
+		return voucherHoldersUnavailable(c, "Could not verify the voucher holder. Please retry.")
+	}
+	select {
+	case a.voucherHolderSlots <- struct{}{}:
+		defer func() { <-a.voucherHolderSlots }()
+	default:
+		return voucherHoldersUnavailable(c, "Could not verify the voucher holder. Please retry.")
+	}
+	readCtx, cancel := context.WithTimeout(ctx, voucherHolderQueryTimeout)
+	defer cancel()
+	positive, err := a.federationStore.VoucherHolderHasBalance(readCtx, common.HexToAddress(subject.Address).Hex(), safeAddress)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		a.logg.ErrorContext(ctx, "verify multisig voucher holder", "voucher", address, "err", err)
+		return voucherHoldersUnavailable(c, "Could not verify the voucher holder. Please retry.")
+	}
+	if !positive {
+		return voucherHolderNotFound(c)
+	}
+	return c.JSON(http.StatusOK, apiresp.OKResponse{
+		Ok: true, Description: "Voucher holder signer profiles", Result: map[string]any{"profiles": profiles},
 	})
 }
