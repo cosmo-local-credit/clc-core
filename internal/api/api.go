@@ -87,9 +87,12 @@ type (
 		recipientLimiter        *marketRateLimiter
 		messageLimiter          *marketRateLimiter
 		marketFacets            *marketFacetCache
-		marketMapCache          *marketMapCache
+		marketMapCache          *responsePageCache
 		marketMapExecutor       *marketMapExecutor
 		marketMapLoads          singleflight.Group
+		voucherHolderCache      *responsePageCache
+		voucherHolderLoads      singleflight.Group
+		voucherHolderSlots      chan struct{}
 		retirementPreviewReader func(context.Context, pgx.Tx, store.RetirementResource) (store.RetirementPreview, error)
 		safePolicy              *safe.Policy
 		safeReader              safeStateReader
@@ -135,6 +138,8 @@ func New(o APIOpts) *API {
 		marketFacets:          newMarketFacetCache(time.Now),
 		marketMapCache:        newMarketMapCache(time.Now),
 		marketMapExecutor:     newMarketMapExecutor(),
+		voucherHolderCache:    newResponsePageCache(time.Now, voucherHolderCacheTTL, voucherHolderCacheBytes),
+		voucherHolderSlots:    make(chan struct{}, voucherHolderConcurrentReads),
 		creditRouter:          o.Router,
 		routeHorizon:          o.RouteDeadlineHorizon,
 		creditLimiter:         newMarketRateLimiter(creditQuoteRateLimit, creditQuoteRateBurst, time.Now),
@@ -335,6 +340,7 @@ func New(o APIOpts) *API {
 	apiGroup.POST("/pools/:address/listing-review/resubmit", a.poolListingResubmitHandler, a.requireUserAuth())
 	apiGroup.POST("/pools/:address/listing-review/discard", a.poolListingDiscardHandler, a.requireUserAuth())
 	apiGroup.GET("/vouchers/:address/info", a.voucherInfoHandler, a.requireUserAuth())
+	apiGroup.GET("/vouchers/:address/holders", a.voucherHoldersHandler, a.requireUserAuth())
 	apiGroup.GET("/pools/:address/info", a.poolInfoHandler, a.requireUserAuth())
 	apiGroup.GET("/wants/:id/contact", a.wantContactHandler, a.requireUserAuth())
 	apiGroup.GET("/wants/:id/edit", a.wantEditHandler, a.requireUserAuth())

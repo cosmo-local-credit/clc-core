@@ -169,6 +169,35 @@ SELECT
 FROM movements m
 GROUP BY m.contract_address;
 
+-- Token-wide holdings use the federation's contract/tx index, not one query
+-- for each possible holder. The transfer ID watermark freezes the cursor
+-- chain even when a new log arrives for an already indexed transaction.
+--name: list-voucher-holder-balances
+WITH transfers AS MATERIALIZED (
+    SELECT tt.id, tt.sender_address, tt.recipient_address, tt.transfer_value
+    FROM token_transfer tt
+    JOIN tx ON tx.id = tt.tx_id
+    WHERE tt.contract_address = $1::TEXT AND tx.success
+      AND ($2::BIGINT IS NULL OR tt.id <= $2::BIGINT)
+), holdings AS (
+    SELECT lower(m.address) AS address, SUM(m.delta) AS balance,
+           MAX(MAX(t.id)) OVER () AS latest_transfer
+    FROM transfers t
+    CROSS JOIN LATERAL (
+        VALUES (t.sender_address, -t.transfer_value), (t.recipient_address, t.transfer_value)
+    ) m(address, delta)
+    WHERE m.address <> '0x0000000000000000000000000000000000000000'
+    GROUP BY lower(m.address)
+)
+SELECT h.address, h.balance::TEXT AS balance_raw,
+       COALESCE($2::BIGINT, h.latest_transfer)::BIGINT AS snapshot
+FROM holdings h
+WHERE h.balance > 0
+  AND ($3::TEXT IS NULL OR h.balance < ($3::TEXT)::NUMERIC
+       OR (h.balance = ($3::TEXT)::NUMERIC AND h.address > $4::TEXT))
+ORDER BY h.balance DESC, h.address ASC
+LIMIT $5::BIGINT;
+
 -- Transfer history ----------------------------------------------------------
 -- Each on-chain transfer yields at most one row for a given holder — an IN row
 -- when they are the recipient (self-transfers included) or an OUT row when they

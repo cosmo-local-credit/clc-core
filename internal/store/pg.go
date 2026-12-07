@@ -298,6 +298,9 @@ type (
 		ResolveLegacyWebAuthnCredential  string `query:"resolve-legacy-webauthn-credential"`
 		SetNonceIfHigher                 string `query:"set-nonce-if-higher"`
 
+		VoucherHolderSubject           string `query:"voucher-holder-subject"`
+		RegionalVoucherHolderAccess    string `query:"regional-voucher-holder-access"`
+		ListVoucherHolderIdentities    string `query:"list-voucher-holder-identities"`
 		ListVoucherMetadataByAddresses string `query:"list-voucher-metadata-by-addresses"`
 
 		ListPools                    string `query:"list-pools"`

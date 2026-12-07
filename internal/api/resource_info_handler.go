@@ -52,10 +52,22 @@ func (a *API) voucherInfoHandler(c *echo.Context) error {
 		return handlePostgresError(c, err)
 	}
 
+	result := map[string]any{"voucher": voucher.MarketVoucherDetail, "listingStatus": voucher.ListingStatus}
+	_, _, role := getUserClaims(c)
+	if a.chainID > 0 && voucher.ChainID == a.chainID && hasActiveVoucherHolderSession(c) &&
+		(store.IsAdministrativeRole(role) || store.IsRegionalAdminRole(role)) {
+		// This hint is independent of access to the info response. Do the
+		// live ownership check after releasing the metadata transaction.
+		_, err := a.authorizeVoucherHolders(ctx, voucher.Address, regionActor(c), role)
+		if err != nil && !errors.Is(err, errVoucherHolderAccessDenied) {
+			a.logg.WarnContext(ctx, "voucher holder capability unavailable", "voucher", voucher.Address, "err", err)
+		}
+		result["canViewHolders"] = err == nil
+	}
 	setPrivateNoStore(c)
 	return c.JSON(http.StatusOK, apiresp.OKResponse{
 		Ok: true, Description: "Voucher information",
-		Result: map[string]any{"voucher": voucher.MarketVoucherDetail, "listingStatus": voucher.ListingStatus},
+		Result: result,
 	})
 }
 

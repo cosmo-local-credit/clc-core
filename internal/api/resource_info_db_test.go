@@ -142,6 +142,7 @@ func TestProtectedResourceReadsRequireAUserCredential(t *testing.T) {
 
 	paths := []string{
 		"/api/v2/vouchers/0x0000000000000000000000000000000000000001/info",
+		"/api/v2/vouchers/0x0000000000000000000000000000000000000001/holders",
 		"/api/v2/pools/0x0000000000000000000000000000000000000001/info",
 		"/api/v2/wants/1/contact",
 	}
