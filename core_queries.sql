@@ -228,7 +228,7 @@ WHERE dt.address = $1 AND dt.status = 'CONFIRMED'
 GROUP BY dt.id, v.id, o.tracking_id;
 
 --name: get-deployed-token-by-tracking-id
-SELECT dt.id, dt.otx_id, dt.platform_contract_id, dt.status, dt.address, dt.symbol,
+SELECT v.listing_status, dt.id, dt.otx_id, dt.platform_contract_id, dt.status, dt.address, dt.symbol,
        CASE WHEN v.id IS NULL THEN dt.display_symbol ELSE v.display_symbol END AS display_symbol,
        COALESCE(v.display_name, dt.name) AS name, dt.decimals, dt.admin,
        dt.description, dt.website, dt.email, dt.phone, dt.terms, dt.voucher_uoa, dt.voucher_value,
@@ -667,6 +667,7 @@ SELECT dp.id, dp.otx_id, dp.platform_contract_id, dp.status, dp.address, dp.name
     dp.protocol_fee_controller_address, dp.fees_decoupled, dp.fee_ppm, dp.fee_address, dp.admin,
     dp.description, dp.unit_of_account, dp.website, dp.email, dp.phone, dp.terms, dp.location_name, dp.geo_lat, dp.geo_lng,
     dp.image_url, dp.banner_url, dp.created_at, dp.updated_at, o.tracking_id,
+    (SELECT p.listing_status FROM pools p WHERE p.id = dp.pool_id) AS listing_status,
     COALESCE(array_agg(dpt.tag_value ORDER BY dpt.tag_value) FILTER (WHERE dpt.tag_value IS NOT NULL), ARRAY[]::TEXT[]) AS tags
 FROM deployed_pools dp
 INNER JOIN otx o ON dp.otx_id = o.id
@@ -1082,7 +1083,7 @@ JOIN vouchers v ON lower(v.owner_address) = lower(u.blockchain_address)
 WHERE lower(u.blockchain_address) = lower($1::TEXT)
   AND u.status = 'APPROVED' AND u.public_profile_enabled
   AND u.public_profile_vouchers AND NOT account_retiring(u.blockchain_address)
-  AND v.active AND ($2::BIGINT = 0 OR v.id < $2)
+  AND v.active AND v.listing_status = 'approved' AND ($2::BIGINT = 0 OR v.id < $2)
 ORDER BY v.id DESC LIMIT $3;
 
 --name: list-public-profile-offers
@@ -1101,7 +1102,7 @@ JOIN offerings o ON o.voucher_id = v.id
 WHERE lower(u.blockchain_address) = lower($1::TEXT)
   AND u.status = 'APPROVED' AND u.public_profile_enabled
   AND u.public_profile_offers AND NOT account_retiring(u.blockchain_address)
-  AND v.active AND o.available AND ($2::BIGINT = 0 OR o.id < $2)
+  AND v.active AND v.listing_status = 'approved' AND o.available AND ($2::BIGINT = 0 OR o.id < $2)
 ORDER BY o.id DESC LIMIT $3;
 
 --name: list-public-profile-wants
@@ -1112,7 +1113,7 @@ FROM users u JOIN wants w ON w.owner_user_id = u.id
 WHERE lower(u.blockchain_address) = lower($1::TEXT)
   AND u.status = 'APPROVED' AND u.public_profile_enabled
   AND u.public_profile_wants AND NOT account_retiring(u.blockchain_address)
-  AND w.status = 'OPEN' AND w.starts_at <= CURRENT_TIMESTAMP
+  AND w.status = 'OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND w.starts_at <= CURRENT_TIMESTAMP
   AND (w.expires_at IS NULL OR w.expires_at > CURRENT_TIMESTAMP)
   AND ($2::BIGINT = 0 OR w.id < $2)
 ORDER BY w.id DESC LIMIT $3;
@@ -1132,7 +1133,7 @@ JOIN pools p ON lower(p.owner_address) = lower(u.blockchain_address)
 WHERE lower(u.blockchain_address) = lower($1::TEXT)
   AND u.status = 'APPROVED' AND u.public_profile_enabled
   AND u.public_profile_pools AND NOT account_retiring(u.blockchain_address)
-  AND p.active AND ($2::BIGINT = 0 OR p.id < $2)
+  AND (p.active AND p.listing_status = 'approved') AND ($2::BIGINT = 0 OR p.id < $2)
 ORDER BY p.id DESC LIMIT $3;
 
 --name: list-public-profile-posts
@@ -1143,7 +1144,7 @@ FROM users u JOIN reports r ON lower(r.author_address) = lower(u.blockchain_addr
 WHERE lower(u.blockchain_address) = lower($1::TEXT)
   AND u.status = 'APPROVED' AND u.public_profile_enabled
   AND u.public_profile_posts AND NOT account_retiring(u.blockchain_address)
-  AND r.status = 'APPROVED' AND ($2::BIGINT = 0 OR r.id < $2)
+  AND r.status = 'APPROVED' AND r.listing_status = 'approved' AND NOT r.regional_retired AND ($2::BIGINT = 0 OR r.id < $2)
 ORDER BY r.id DESC LIMIT $3;
 
 --name: list-public-profile-catalogs
@@ -1153,6 +1154,7 @@ SELECT c.id::BIGINT, c.id::TEXT AS resource_id, 'catalog'::TEXT AS kind,
 FROM users u JOIN catalogs c ON c.owner_user_id = u.id
 WHERE lower(u.blockchain_address) = lower($1::TEXT)
   AND u.status = 'APPROVED' AND u.public_profile_enabled
+  AND c.listing_status = 'approved' AND NOT c.regional_retired
   AND u.public_profile_catalogs AND NOT account_retiring(u.blockchain_address)
   AND ($2::BIGINT = 0 OR c.id < $2)
 ORDER BY c.id DESC LIMIT $3;
@@ -1162,50 +1164,51 @@ WITH candidates AS (
     SELECT u.id FROM vouchers v
       JOIN users u ON lower(u.blockchain_address)=lower(v.owner_address)
       WHERE $1::TEXT='voucher' AND v.chain_id=$4::BIGINT AND lower(v.address)=lower($2)
-        AND v.active AND u.public_profile_vouchers
+        AND v.active AND v.listing_status = 'approved' AND u.public_profile_vouchers
     UNION
     SELECT u.id FROM vouchers v
       JOIN safe_signers ss ON ss.chain_id=v.chain_id
         AND ss.safe_address=lower(v.owner_address)
       JOIN users u ON lower(u.blockchain_address)=ss.signer
       WHERE $1::TEXT='voucher' AND v.chain_id=$4::BIGINT AND lower(v.address)=lower($2)
-        AND v.active AND u.public_profile_vouchers
+        AND v.active AND v.listing_status = 'approved' AND u.public_profile_vouchers
     UNION
     SELECT u.id FROM offerings o JOIN vouchers v ON v.id=o.voucher_id
       JOIN users u ON lower(u.blockchain_address)=lower(v.owner_address)
-      WHERE $1::TEXT='offer' AND o.id=$3::BIGINT AND o.available AND v.active
+      WHERE $1::TEXT='offer' AND o.id=$3::BIGINT AND o.available AND v.active AND v.listing_status = 'approved'
         AND u.public_profile_offers
     UNION
     SELECT u.id FROM offerings o JOIN vouchers v ON v.id=o.voucher_id
       JOIN safe_signers ss ON ss.chain_id=v.chain_id
         AND ss.safe_address=lower(v.owner_address)
       JOIN users u ON lower(u.blockchain_address)=ss.signer
-      WHERE $1::TEXT='offer' AND o.id=$3::BIGINT AND o.available AND v.active
+      WHERE $1::TEXT='offer' AND o.id=$3::BIGINT AND o.available AND v.active AND v.listing_status = 'approved'
         AND u.public_profile_offers
     UNION
     SELECT u.id FROM users u JOIN wants w ON w.owner_user_id=u.id
       WHERE $1::TEXT='want' AND w.id=$3::BIGINT AND u.public_profile_wants
-        AND w.status='OPEN' AND w.starts_at<=CURRENT_TIMESTAMP
+        AND w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND w.starts_at<=CURRENT_TIMESTAMP
         AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
     UNION
     SELECT u.id FROM pools p
       JOIN users u ON lower(u.blockchain_address)=lower(p.owner_address)
       WHERE $1::TEXT='pool' AND p.chain_id=$4::BIGINT AND lower(p.address)=lower($2)
-        AND p.active AND u.public_profile_pools
+        AND (p.active AND p.listing_status = 'approved') AND u.public_profile_pools
     UNION
     SELECT u.id FROM pools p
       JOIN safe_signers ss ON ss.chain_id=p.chain_id
         AND ss.safe_address=lower(p.owner_address)
       JOIN users u ON lower(u.blockchain_address)=ss.signer
       WHERE $1::TEXT='pool' AND p.chain_id=$4::BIGINT AND lower(p.address)=lower($2)
-        AND p.active AND u.public_profile_pools
+        AND (p.active AND p.listing_status = 'approved') AND u.public_profile_pools
     UNION
     SELECT u.id FROM users u JOIN reports r ON lower(r.author_address)=lower(u.blockchain_address)
-      WHERE $1::TEXT='post' AND r.id=$3::BIGINT AND r.status='APPROVED'
+      WHERE $1::TEXT='post' AND r.id=$3::BIGINT AND r.status='APPROVED' AND r.listing_status = 'approved' AND NOT r.regional_retired
         AND u.public_profile_posts
     UNION
     SELECT u.id FROM users u JOIN catalogs c ON c.owner_user_id=u.id
-      WHERE $1::TEXT='catalog' AND c.id=$3::BIGINT AND u.public_profile_catalogs
+      WHERE $1::TEXT='catalog' AND c.id=$3::BIGINT AND c.listing_status = 'approved' AND NOT c.regional_retired
+        AND u.public_profile_catalogs
 )
 SELECT u.blockchain_address AS address, u.username,
     CASE WHEN u.public_profile_avatar THEN u.avatar_url ELSE NULL END AS avatar_url
@@ -1521,7 +1524,7 @@ SELECT dp.id, dp.otx_id, dp.platform_contract_id, dp.status, dp.address, dp.name
 FROM deployed_pools dp
 INNER JOIN otx o ON dp.otx_id = o.id
 LEFT JOIN deployed_pool_tags dpt ON dpt.deployed_pool_id = dp.id
-WHERE dp.status = 'CONFIRMED'
+WHERE dp.status = 'CONFIRMED' AND NOT EXISTS (SELECT 1 FROM pools hidden WHERE hidden.id = dp.pool_id AND hidden.listing_status <> 'approved')
 GROUP BY dp.id, o.tracking_id
 ORDER BY dp.id DESC
 LIMIT $1;
@@ -1537,7 +1540,7 @@ SELECT dp.id, dp.otx_id, dp.platform_contract_id, dp.status, dp.address, dp.name
 FROM deployed_pools dp
 INNER JOIN otx o ON dp.otx_id = o.id
 LEFT JOIN deployed_pool_tags dpt ON dpt.deployed_pool_id = dp.id
-WHERE dp.status = 'CONFIRMED' AND dp.id < $1
+WHERE dp.status = 'CONFIRMED' AND NOT EXISTS (SELECT 1 FROM pools hidden WHERE hidden.id = dp.pool_id AND hidden.listing_status <> 'approved') AND dp.id < $1
 GROUP BY dp.id, o.tracking_id
 ORDER BY dp.id DESC
 LIMIT $2;
@@ -1554,7 +1557,7 @@ SELECT * FROM (
     FROM deployed_pools dp
     INNER JOIN otx o ON dp.otx_id = o.id
     LEFT JOIN deployed_pool_tags dpt ON dpt.deployed_pool_id = dp.id
-    WHERE dp.status = 'CONFIRMED' AND dp.id > $1
+    WHERE dp.status = 'CONFIRMED' AND NOT EXISTS (SELECT 1 FROM pools hidden WHERE hidden.id = dp.pool_id AND hidden.listing_status <> 'approved') AND dp.id > $1
     GROUP BY dp.id, o.tracking_id
     ORDER BY dp.id ASC
     LIMIT $2
@@ -1709,6 +1712,98 @@ WHERE keystore_id = (SELECT id FROM keystore WHERE public_key = $1)
 -- Serves the token metadata previously joined from federation tables
 -- (chain_data_v2.tokens / sarafu_network.vouchers) — the local catalog is the
 -- single home for living voucher attributes.
+--name: voucher-holder-subject
+SELECT v.address, COALESCE(NULLIF(v.display_symbol, ''), v.symbol, '') AS symbol, v.decimals
+FROM vouchers v
+WHERE lower(v.address) = lower($1::TEXT) AND v.chain_id = $2::BIGINT;
+
+-- Staff access to holder balances is independent from listing management.
+-- Only the voucher's pin can grant scoped staff access to a hidden listing.
+-- Match regional-covering-regions, including the antimeridian and the rule
+-- that an ambiguous shared boundary cannot grant regional authority.
+--name: regional-voucher-holder-access
+WITH subject AS (
+    SELECT geo_lat, geo_lng, active, listing_status FROM vouchers
+    WHERE chain_id = $3::BIGINT AND lower(address) = lower($4::TEXT)
+), points AS (
+    SELECT s.geo_lat AS lat, s.geo_lng AS lng FROM subject s
+    UNION
+    SELECT u.geo_lat, u.geo_lng FROM users u CROSS JOIN subject s
+    WHERE s.active AND s.listing_status = 'approved'
+      AND lower(u.blockchain_address) = ANY($5::TEXT[])
+)
+SELECT EXISTS (
+    SELECT 1 FROM users actor
+    CROSS JOIN points p
+    CROSS JOIN LATERAL (
+        SELECT min(r.id) AS region_id FROM marketplace_regions r
+        WHERE r.active AND (
+            ST_Covers(r.boundary, ST_SetSRID(ST_MakePoint(p.lng, p.lat), 4326))
+            OR (ABS(p.lng) = 180 AND ST_Covers(r.boundary, ST_SetSRID(ST_MakePoint(-p.lng, p.lat), 4326)))
+        )
+        HAVING count(*) = 1
+    ) covering
+    JOIN marketplace_region_assignments a ON a.region_id = covering.region_id AND a.user_id = actor.id
+    WHERE actor.id = $1::BIGINT AND lower(actor.blockchain_address) = lower($2::TEXT)
+      AND actor.role = 'REGIONAL_ADMIN' AND actor.status = 'APPROVED' AND NOT user_retiring(actor.id)
+      AND p.lat BETWEEN -90 AND 90 AND p.lng BETWEEN -180 AND 180
+);
+
+-- Classify only addresses on the already paged balance list. Pool names use
+-- the same visibility boundary as the public catalog. Safe contacts come from
+-- the tracker projection rather than a network call for every holder.
+--name: list-voucher-holder-identities
+WITH requested(address) AS (
+    SELECT DISTINCT lower(address) FROM unnest($1::TEXT[]) AS holder(address)
+)
+SELECT h.address,
+       CASE
+           WHEN p.id IS NOT NULL THEN CASE WHEN p.active AND p.listing_status = 'approved' THEN 'pool' ELSE 'address' END
+           WHEN s.safe_address IS NOT NULL THEN 'multisig'
+           WHEN u.id IS NOT NULL THEN 'account'
+           ELSE 'address'
+       END AS kind,
+       CASE
+           WHEN p.active AND p.listing_status = 'approved' THEN COALESCE(NULLIF(btrim(p.display_name), ''), p.name)
+           WHEN u.public_profile_enabled THEN COALESCE(
+               CASE WHEN u.public_profile_name THEN NULLIF(btrim(u.name), '') END,
+               NULLIF(btrim(u.username), ''))
+       END AS display_name,
+       COALESCE(u.public_profile_enabled, FALSE) AS has_public_profile,
+       CASE WHEN s.safe_address IS NOT NULL THEN COALESCE(signer_options.can_message, FALSE)
+            ELSE u.id IS NOT NULL AND h.address <> lower($3::TEXT)
+       END AS can_message,
+       COALESCE(signer_options.has_public_profiles, FALSE) AS has_public_signer_profiles
+FROM requested h
+LEFT JOIN pools p ON p.chain_id = $2::BIGINT AND lower(p.address) = h.address
+LEFT JOIN safe_state s ON p.id IS NULL AND s.chain_id = $2::BIGINT AND s.safe_address = h.address
+LEFT JOIN users u ON p.id IS NULL AND s.safe_address IS NULL AND lower(u.blockchain_address) = h.address
+    AND u.status = 'APPROVED' AND NOT account_retiring(u.blockchain_address)
+LEFT JOIN LATERAL (
+    SELECT bool_or(ss.signer <> lower($3::TEXT)) AS can_message,
+           bool_or(signer.public_profile_enabled) AS has_public_profiles
+    FROM safe_signers ss
+    JOIN users signer ON lower(signer.blockchain_address) = ss.signer
+    WHERE ss.chain_id = s.chain_id AND ss.safe_address = s.safe_address
+      AND signer.status = 'APPROVED' AND NOT account_retiring(signer.blockchain_address)
+) signer_options ON s.safe_address IS NOT NULL;
+
+-- Match the public profile chooser fields and visibility rules. No row means
+-- the address is not a known Safe; a known Safe can have an empty profile list.
+--name: voucher-holder-signer-profiles
+SELECT COALESCE(jsonb_agg(jsonb_build_object(
+    'address', u.blockchain_address,
+    'username', u.username,
+    'avatarUrl', CASE WHEN u.public_profile_avatar THEN u.avatar_url END
+) ORDER BY u.id) FILTER (WHERE u.id IS NOT NULL), '[]'::JSONB)
+FROM safe_state s
+LEFT JOIN safe_signers ss ON ss.chain_id = s.chain_id AND ss.safe_address = s.safe_address
+LEFT JOIN users u ON lower(u.blockchain_address) = ss.signer
+    AND u.status = 'APPROVED' AND u.public_profile_enabled AND NOT account_retiring(u.blockchain_address)
+WHERE s.chain_id = $1::BIGINT AND s.safe_address = lower($2::TEXT)
+  AND NOT EXISTS (SELECT 1 FROM pools p WHERE p.chain_id = s.chain_id AND lower(p.address) = s.safe_address)
+GROUP BY s.chain_id, s.safe_address;
+
 --name: list-voucher-metadata-by-addresses
 SELECT address, symbol, display_symbol, COALESCE(display_name, name) AS name, decimals, icon_url, active,
     voucher_value::text AS voucher_value, voucher_uoa
@@ -1726,11 +1821,11 @@ SELECT p.id, p.chain_id, p.address, COALESCE(p.display_name, p.name) AS name,
     p.decimals, p.description, p.unit_of_account, p.location_name, p.geo_lat, p.geo_lng,
     p.email, p.website, p.phone, p.image_url, p.banner_url, p.terms,
     p.default_voucher_id, p.platform_contract_id, p.created_at, p.updated_at,
-    (SELECT COUNT(*) FROM pool_tokens pv JOIN vouchers member ON member.id = pv.voucher_id AND member.active WHERE pv.pool_id = p.id AND pv.is_allowed) AS voucher_count,
+    (SELECT COUNT(*) FROM pool_tokens pv JOIN vouchers member ON member.id = pv.voucher_id AND member.active AND member.listing_status = 'approved' WHERE pv.pool_id = p.id AND pv.is_allowed) AS voucher_count,
     COALESCE(array_agg(pt.tag_value ORDER BY pt.tag_value) FILTER (WHERE pt.tag_value IS NOT NULL), ARRAY[]::TEXT[]) AS tags
 FROM pools p
 LEFT JOIN pool_tags pt ON pt.pool_id = p.id
-WHERE p.active
+WHERE (p.active AND p.listing_status = 'approved')
 GROUP BY p.id
 ORDER BY p.id DESC
 LIMIT $1;
@@ -1744,11 +1839,11 @@ SELECT p.id, p.chain_id, p.address, COALESCE(p.display_name, p.name) AS name,
     p.decimals, p.description, p.unit_of_account, p.location_name, p.geo_lat, p.geo_lng,
     p.email, p.website, p.phone, p.image_url, p.banner_url, p.terms,
     p.default_voucher_id, p.platform_contract_id, p.created_at, p.updated_at,
-    (SELECT COUNT(*) FROM pool_tokens pv JOIN vouchers member ON member.id = pv.voucher_id AND member.active WHERE pv.pool_id = p.id AND pv.is_allowed) AS voucher_count,
+    (SELECT COUNT(*) FROM pool_tokens pv JOIN vouchers member ON member.id = pv.voucher_id AND member.active AND member.listing_status = 'approved' WHERE pv.pool_id = p.id AND pv.is_allowed) AS voucher_count,
     COALESCE(array_agg(pt.tag_value ORDER BY pt.tag_value) FILTER (WHERE pt.tag_value IS NOT NULL), ARRAY[]::TEXT[]) AS tags
 FROM pools p
 LEFT JOIN pool_tags pt ON pt.pool_id = p.id
-WHERE p.active AND p.id < $1
+WHERE (p.active AND p.listing_status = 'approved') AND p.id < $1
 GROUP BY p.id
 ORDER BY p.id DESC
 LIMIT $2;
@@ -1763,11 +1858,11 @@ SELECT * FROM (
         p.decimals, p.description, p.unit_of_account, p.location_name, p.geo_lat, p.geo_lng,
         p.email, p.website, p.phone, p.image_url, p.banner_url, p.terms,
         p.default_voucher_id, p.platform_contract_id, p.created_at, p.updated_at,
-        (SELECT COUNT(*) FROM pool_tokens pv JOIN vouchers member ON member.id = pv.voucher_id AND member.active WHERE pv.pool_id = p.id AND pv.is_allowed) AS voucher_count,
+        (SELECT COUNT(*) FROM pool_tokens pv JOIN vouchers member ON member.id = pv.voucher_id AND member.active AND member.listing_status = 'approved' WHERE pv.pool_id = p.id AND pv.is_allowed) AS voucher_count,
         COALESCE(array_agg(pt.tag_value ORDER BY pt.tag_value) FILTER (WHERE pt.tag_value IS NOT NULL), ARRAY[]::TEXT[]) AS tags
     FROM pools p
     LEFT JOIN pool_tags pt ON pt.pool_id = p.id
-    WHERE p.active AND p.id > $1
+    WHERE (p.active AND p.listing_status = 'approved') AND p.id > $1
     GROUP BY p.id
     ORDER BY p.id ASC
     LIMIT $2
@@ -1778,13 +1873,13 @@ ORDER BY id DESC;
 -- addresses are EIP-55, lookups may arrive in any casing).
 --name: get-pool-by-address
 SELECT p.id, p.chain_id, p.address, COALESCE(p.display_name, p.name) AS name,
-    p.name AS contract_name, p.symbol, p.active, p.owner_address, p.fee_ppm,
+    p.name AS contract_name, p.symbol, p.active, p.listing_status, p.owner_address, p.fee_ppm,
     p.fee_address, p.token_registry_address, p.limiter_address, p.quoter_address, p.quoter_type,
     p.fee_policy_address, p.protocol_fee_controller_address, p.fees_decoupled,
     p.decimals, p.description, p.unit_of_account, p.location_name, p.geo_lat, p.geo_lng,
     p.email, p.website, p.phone, p.image_url, p.banner_url, p.terms,
     p.default_voucher_id, p.platform_contract_id, p.created_at, p.updated_at,
-    (SELECT COUNT(*) FROM pool_tokens pv JOIN vouchers member ON member.id = pv.voucher_id AND member.active WHERE pv.pool_id = p.id AND pv.is_allowed) AS voucher_count,
+    (SELECT COUNT(*) FROM pool_tokens pv JOIN vouchers member ON member.id = pv.voucher_id AND member.active AND member.listing_status = 'approved' WHERE pv.pool_id = p.id AND pv.is_allowed) AS voucher_count,
     COALESCE(array_agg(pt.tag_value ORDER BY pt.tag_value) FILTER (WHERE pt.tag_value IS NOT NULL), ARRAY[]::TEXT[]) AS tags
 FROM pools p
 LEFT JOIN pool_tags pt ON pt.pool_id = p.id
@@ -2101,7 +2196,7 @@ FROM pool_tokens pt
 INNER JOIN pools p ON p.id = pt.pool_id
 INNER JOIN vouchers v ON v.id = pt.voucher_id
 LEFT JOIN oracle_feeds oracle ON oracle.id = pt.oracle_feed_id
-WHERE (p.active OR $3::BOOLEAN) AND lower(p.address) = lower($1) AND pt.is_allowed AND (v.active OR $3::BOOLEAN)
+WHERE (p.active OR $3::BOOLEAN) AND lower(p.address) = lower($1) AND pt.is_allowed AND ((v.active AND v.listing_status = 'approved') OR $3::BOOLEAN)
 ORDER BY v.id DESC
 LIMIT $2;
 
@@ -2124,7 +2219,7 @@ FROM pool_tokens pt
 INNER JOIN pools p ON p.id = pt.pool_id
 INNER JOIN vouchers v ON v.id = pt.voucher_id
 LEFT JOIN oracle_feeds oracle ON oracle.id = pt.oracle_feed_id
-WHERE (p.active OR $4::BOOLEAN) AND lower(p.address) = lower($1) AND pt.is_allowed AND (v.active OR $4::BOOLEAN) AND v.id < $2
+WHERE (p.active OR $4::BOOLEAN) AND lower(p.address) = lower($1) AND pt.is_allowed AND ((v.active AND v.listing_status = 'approved') OR $4::BOOLEAN) AND v.id < $2
 ORDER BY v.id DESC
 LIMIT $3;
 
@@ -2148,7 +2243,7 @@ SELECT * FROM (
     INNER JOIN pools p ON p.id = pt.pool_id
     INNER JOIN vouchers v ON v.id = pt.voucher_id
     LEFT JOIN oracle_feeds oracle ON oracle.id = pt.oracle_feed_id
-    WHERE (p.active OR $4::BOOLEAN) AND lower(p.address) = lower($1) AND pt.is_allowed AND (v.active OR $4::BOOLEAN) AND v.id > $2
+    WHERE (p.active OR $4::BOOLEAN) AND lower(p.address) = lower($1) AND pt.is_allowed AND ((v.active AND v.listing_status = 'approved') OR $4::BOOLEAN) AND v.id > $2
     ORDER BY v.id ASC
     LIMIT $3
 ) page
@@ -2245,7 +2340,7 @@ SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     o.created_at, o.updated_at
 FROM offerings o
 INNER JOIN vouchers v ON v.id = o.voucher_id
-WHERE lower(v.address) = lower($1) AND o.available AND v.active
+WHERE lower(v.address) = lower($1) AND o.available AND v.active AND v.listing_status = 'approved'
 ORDER BY o.id DESC
 LIMIT $2;
 
@@ -2268,7 +2363,7 @@ SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     o.created_at, o.updated_at
 FROM offerings o
 INNER JOIN vouchers v ON v.id = o.voucher_id
-WHERE lower(v.address) = lower($1) AND o.available AND v.active AND o.id < $2
+WHERE lower(v.address) = lower($1) AND o.available AND v.active AND v.listing_status = 'approved' AND o.id < $2
 ORDER BY o.id DESC
 LIMIT $3;
 
@@ -2292,7 +2387,7 @@ SELECT * FROM (
         o.created_at, o.updated_at
     FROM offerings o
     INNER JOIN vouchers v ON v.id = o.voucher_id
-    WHERE lower(v.address) = lower($1) AND o.available AND v.active AND o.id > $2
+    WHERE lower(v.address) = lower($1) AND o.available AND v.active AND v.listing_status = 'approved' AND o.id > $2
     ORDER BY o.id ASC
     LIMIT $3
 ) page
@@ -2300,7 +2395,7 @@ ORDER BY id DESC;
 
 -- Every available offering backed by a voucher this pool allows. The pool page
 -- lists these instead of walking its vouchers one request at a time.
--- `pt.is_allowed` matches list-pool-vouchers; `v.active` and `o.available`
+-- `pt.is_allowed` matches list-pool-vouchers; `v.active AND v.listing_status = 'approved'` and `o.available`
 -- match list-voucher-offerings, so a voucher's offerings read the same whether
 -- they are reached through the pool or through the voucher.
 --name: list-pool-offerings
@@ -2324,7 +2419,7 @@ FROM offerings o
 INNER JOIN vouchers v ON v.id = o.voucher_id
 INNER JOIN pool_tokens pt ON pt.voucher_id = v.id
 INNER JOIN pools p ON p.id = pt.pool_id
-WHERE p.active AND lower(p.address) = lower($1) AND pt.is_allowed AND o.available AND v.active
+WHERE (p.active AND p.listing_status = 'approved') AND lower(p.address) = lower($1) AND pt.is_allowed AND o.available AND v.active AND v.listing_status = 'approved'
 ORDER BY o.id DESC
 LIMIT $2;
 
@@ -2349,7 +2444,7 @@ FROM offerings o
 INNER JOIN vouchers v ON v.id = o.voucher_id
 INNER JOIN pool_tokens pt ON pt.voucher_id = v.id
 INNER JOIN pools p ON p.id = pt.pool_id
-WHERE p.active AND lower(p.address) = lower($1) AND pt.is_allowed AND o.available AND v.active
+WHERE (p.active AND p.listing_status = 'approved') AND lower(p.address) = lower($1) AND pt.is_allowed AND o.available AND v.active AND v.listing_status = 'approved'
     AND o.id < $2
 ORDER BY o.id DESC
 LIMIT $3;
@@ -2376,7 +2471,7 @@ SELECT * FROM (
     INNER JOIN vouchers v ON v.id = o.voucher_id
     INNER JOIN pool_tokens pt ON pt.voucher_id = v.id
     INNER JOIN pools p ON p.id = pt.pool_id
-    WHERE p.active AND lower(p.address) = lower($1) AND pt.is_allowed AND o.available AND v.active
+    WHERE (p.active AND p.listing_status = 'approved') AND lower(p.address) = lower($1) AND pt.is_allowed AND o.available AND v.active AND v.listing_status = 'approved'
         AND o.id > $2
     ORDER BY o.id ASC
     LIMIT $3
@@ -2413,7 +2508,7 @@ SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     o.created_at, o.updated_at
 FROM offerings o
 INNER JOIN vouchers v ON v.id = o.voucher_id
-WHERE lower(v.address) = lower($1) AND o.id = $2 AND o.available AND v.active;
+WHERE lower(v.address) = lower($1) AND o.id = $2 AND o.available AND v.active AND v.listing_status = 'approved';
 
 -- The same projection ignoring availability and voucher activity. A write reads
 -- its own result back through this one: a row is still the caller's immediately
@@ -2448,7 +2543,7 @@ WITH candidates AS MATERIALIZED (
     SELECT o.id, NULL::float8 AS distance_meters
     FROM offerings o
     INNER JOIN vouchers v ON v.id = o.voucher_id
-    WHERE o.available AND v.active
+    WHERE o.available AND v.active AND v.listing_status = 'approved'
       AND COALESCE(o.geo_lat, v.geo_lat) IS NOT NULL
       AND COALESCE(o.geo_lng, v.geo_lng) IS NOT NULL
       AND ($1 = '' OR CASE WHEN $2 THEN (
@@ -2525,7 +2620,7 @@ WITH candidates AS MATERIALIZED (
         )))) AS distance_meters
     FROM offerings o
     INNER JOIN vouchers v ON v.id = o.voucher_id
-    WHERE o.available AND v.active
+    WHERE o.available AND v.active AND v.listing_status = 'approved'
       AND COALESCE(o.geo_lat, v.geo_lat) BETWEEN -90 AND 90
       AND COALESCE(o.geo_lng, v.geo_lng) BETWEEN -180 AND 180
       AND ($1 = '' OR CASE WHEN $2 THEN (
@@ -2597,7 +2692,7 @@ WITH candidates AS MATERIALIZED (
         )))) AS distance_meters
     FROM offerings o
     INNER JOIN vouchers v ON v.id = o.voucher_id
-    WHERE o.available AND v.active
+    WHERE o.available AND v.active AND v.listing_status = 'approved'
       AND COALESCE(o.geo_lat, v.geo_lat) IS NOT NULL
       AND COALESCE(o.geo_lng, v.geo_lng) IS NOT NULL
       AND point(COALESCE(o.geo_lng, v.geo_lng), COALESCE(o.geo_lat, v.geo_lat))
@@ -2671,7 +2766,7 @@ ORDER BY page.distance_meters ASC, page.id ASC;
 WITH candidates AS MATERIALIZED (
     SELECT o.id FROM offerings o
     INNER JOIN vouchers v ON v.id = o.voucher_id
-    WHERE o.available AND v.active
+    WHERE o.available AND v.active AND v.listing_status = 'approved'
       AND COALESCE(o.geo_lat, v.geo_lat) IS NOT NULL
       AND COALESCE(o.geo_lng, v.geo_lng) IS NOT NULL
       AND ($1 = '' OR CASE WHEN $2 THEN (
@@ -2701,7 +2796,7 @@ INNER JOIN offering_tags ot ON ot.offering_id=c.id GROUP BY ot.tag_value;
 WITH candidates AS MATERIALIZED (
     SELECT o.id FROM offerings o
     INNER JOIN vouchers v ON v.id = o.voucher_id
-    WHERE o.available AND v.active
+    WHERE o.available AND v.active AND v.listing_status = 'approved'
       AND COALESCE(o.geo_lat, v.geo_lat) IS NOT NULL AND COALESCE(o.geo_lng, v.geo_lng) IS NOT NULL
       AND point(COALESCE(o.geo_lng,v.geo_lng),COALESCE(o.geo_lat,v.geo_lat)) <@ box(point($6,$7),point($8,$9))
       AND CASE WHEN COALESCE(o.geo_lat,v.geo_lat) BETWEEN -90 AND 90 AND COALESCE(o.geo_lng,v.geo_lng) BETWEEN -180 AND 180
@@ -2795,7 +2890,7 @@ WITH page AS MATERIALIZED (
     SELECT v.id, v.chain_id, v.address, COALESCE(v.display_name, v.name) AS name, v.symbol, v.display_symbol, v.icon_url,
         v.location_name, v.geo_lat, v.geo_lng, v.marker_icon, v.marker_color
     FROM vouchers v
-    WHERE v.active AND v.geo_lat IS NOT NULL
+    WHERE v.active AND v.listing_status = 'approved' AND v.geo_lat IS NOT NULL
     ORDER BY v.id DESC
     LIMIT $1
 )
@@ -2809,7 +2904,7 @@ WITH page AS MATERIALIZED (
     SELECT v.id, v.chain_id, v.address, COALESCE(v.display_name, v.name) AS name, v.symbol, v.display_symbol, v.icon_url,
         v.location_name, v.geo_lat, v.geo_lng, v.marker_icon, v.marker_color
     FROM vouchers v
-    WHERE v.active AND v.geo_lat IS NOT NULL AND v.id < $1
+    WHERE v.active AND v.listing_status = 'approved' AND v.geo_lat IS NOT NULL AND v.id < $1
     ORDER BY v.id DESC
     LIMIT $2
 )
@@ -2824,7 +2919,7 @@ WITH page AS MATERIALIZED (
         SELECT v.id, v.chain_id, v.address, COALESCE(v.display_name, v.name) AS name, v.symbol, v.display_symbol, v.icon_url,
             v.location_name, v.geo_lat, v.geo_lng, v.marker_icon, v.marker_color
         FROM vouchers v
-        WHERE v.active AND v.geo_lat IS NOT NULL AND v.id > $1
+        WHERE v.active AND v.listing_status = 'approved' AND v.geo_lat IS NOT NULL AND v.id > $1
         ORDER BY v.id ASC
         LIMIT $2
     ) window_page
@@ -2839,7 +2934,7 @@ WITH page AS MATERIALIZED (
     SELECT v.id, v.chain_id, v.address, COALESCE(v.display_name, v.name) AS name, v.symbol, v.display_symbol, v.icon_url,
         v.location_name, v.geo_lat, v.geo_lng, v.marker_icon, v.marker_color
     FROM vouchers v
-    WHERE v.active AND v.geo_lat IS NOT NULL
+    WHERE v.active AND v.listing_status = 'approved' AND v.geo_lat IS NOT NULL
         AND point(v.geo_lng, v.geo_lat) <@ box(point($1, $2), point($3, $4))
     ORDER BY v.id DESC
     LIMIT $5
@@ -2854,7 +2949,7 @@ WITH page AS MATERIALIZED (
     SELECT v.id, v.chain_id, v.address, COALESCE(v.display_name, v.name) AS name, v.symbol, v.display_symbol, v.icon_url,
         v.location_name, v.geo_lat, v.geo_lng, v.marker_icon, v.marker_color
     FROM vouchers v
-    WHERE v.active AND v.geo_lat IS NOT NULL
+    WHERE v.active AND v.listing_status = 'approved' AND v.geo_lat IS NOT NULL
         AND point(v.geo_lng, v.geo_lat) <@ box(point($1, $2), point($3, $4))
         AND v.id < $5
     ORDER BY v.id DESC
@@ -2871,7 +2966,7 @@ WITH page AS MATERIALIZED (
         SELECT v.id, v.chain_id, v.address, COALESCE(v.display_name, v.name) AS name, v.symbol, v.display_symbol, v.icon_url,
             v.location_name, v.geo_lat, v.geo_lng, v.marker_icon, v.marker_color
         FROM vouchers v
-        WHERE v.active AND v.geo_lat IS NOT NULL
+        WHERE v.active AND v.listing_status = 'approved' AND v.geo_lat IS NOT NULL
             AND point(v.geo_lng, v.geo_lat) <@ box(point($1, $2), point($3, $4))
             AND v.id > $5
         ORDER BY v.id ASC
@@ -2906,11 +3001,11 @@ SELECT v.id, v.chain_id, v.address, COALESCE(v.display_name, v.name) AS name,
     ), ARRAY[]::TEXT[]) AS tags,
     'voucher'::TEXT AS kind
 FROM vouchers v
-WHERE lower(v.address) = lower($1) AND v.active;
+WHERE lower(v.address) = lower($1) AND v.active AND v.listing_status = 'approved';
 
 -- The console's read of one voucher. Identical projection to
 -- get-market-voucher-by-address plus `active`, and deliberately without the
--- `v.active` predicate: a retired voucher is invisible to every public
+-- `v.active AND v.listing_status = 'approved'` predicate: a retired voucher is invisible to every public
 -- statement, so without this an operator could retire one and then have no
 -- screen left to restore it from. Mounted under /api/v2/admin, where
 -- requireAdmin has already decided the caller may see it.
@@ -2919,7 +3014,7 @@ SELECT v.id, v.chain_id, v.address, COALESCE(v.display_name, v.name) AS name,
     v.name AS contract_name, v.symbol, v.display_symbol, v.decimals, v.owner_address,
     v.description, v.voucher_uoa, v.voucher_value::TEXT AS voucher_value,
     v.location_name, v.geo_lat, v.geo_lng,
-    v.email, v.website, v.phone, v.terms, v.icon_url, v.banner_url, v.active,
+    v.email, v.website, v.phone, v.terms, v.icon_url, v.banner_url, v.active, v.listing_status,
     v.marker_icon, v.marker_color,
     COALESCE((
         SELECT array_agg(vt.tag_value ORDER BY vt.tag_value)
@@ -2959,7 +3054,7 @@ SELECT r.id, r.title, r.description,
             'name', COALESCE(v.display_name, v.name), 'symbol', v.symbol, 'displaySymbol', v.display_symbol
         ) ORDER BY v.id)
         FROM report_vouchers rv
-        INNER JOIN vouchers v ON v.id = rv.voucher_id
+        INNER JOIN vouchers v ON v.id = rv.voucher_id AND v.listing_status = 'approved'
         WHERE rv.report_id = r.id
     ), '[]'::JSONB) AS vouchers,
     COALESCE((
@@ -2968,11 +3063,11 @@ SELECT r.id, r.title, r.description,
             'name', COALESCE(p.display_name, p.name), 'symbol', p.symbol
         ) ORDER BY p.id)
         FROM report_pools rp
-        INNER JOIN pools p ON p.id = rp.pool_id
+        INNER JOIN pools p ON p.id = rp.pool_id AND p.listing_status = 'approved'
         WHERE rp.report_id = r.id
     ), '[]'::JSONB) AS pools
 FROM reports r
-WHERE r.status = 'APPROVED' AND NOT account_retiring(r.author_address)
+WHERE r.status = 'APPROVED' AND r.listing_status = 'approved' AND NOT r.regional_retired AND NOT account_retiring(r.author_address)
 ORDER BY r.updated_at DESC, r.id DESC
 LIMIT $1;
 
@@ -2992,7 +3087,7 @@ SELECT r.id, r.title, r.description,
             'name', COALESCE(v.display_name, v.name), 'symbol', v.symbol, 'displaySymbol', v.display_symbol
         ) ORDER BY v.id)
         FROM report_vouchers rv
-        INNER JOIN vouchers v ON v.id = rv.voucher_id
+        INNER JOIN vouchers v ON v.id = rv.voucher_id AND v.listing_status = 'approved'
         WHERE rv.report_id = r.id
     ), '[]'::JSONB) AS vouchers,
     COALESCE((
@@ -3001,11 +3096,11 @@ SELECT r.id, r.title, r.description,
             'name', COALESCE(p.display_name, p.name), 'symbol', p.symbol
         ) ORDER BY p.id)
         FROM report_pools rp
-        INNER JOIN pools p ON p.id = rp.pool_id
+        INNER JOIN pools p ON p.id = rp.pool_id AND p.listing_status = 'approved'
         WHERE rp.report_id = r.id
     ), '[]'::JSONB) AS pools
 FROM reports r
-WHERE r.status = 'APPROVED' AND NOT account_retiring(r.author_address)
+WHERE r.status = 'APPROVED' AND r.listing_status = 'approved' AND NOT r.regional_retired AND NOT account_retiring(r.author_address)
     AND (r.updated_at, r.id) < ($1, $2)
 ORDER BY r.updated_at DESC, r.id DESC
 LIMIT $3;
@@ -3059,7 +3154,7 @@ SELECT r.id, r.title, r.body, r.description,
             'name', COALESCE(v.display_name, v.name), 'symbol', v.symbol, 'displaySymbol', v.display_symbol
         ) ORDER BY v.id)
         FROM report_vouchers rv
-        INNER JOIN vouchers v ON v.id = rv.voucher_id
+        INNER JOIN vouchers v ON v.id = rv.voucher_id AND ($2::BOOLEAN OR v.listing_status = 'approved')
         WHERE rv.report_id = r.id
     ), '[]'::JSONB) AS vouchers,
     COALESCE((
@@ -3068,11 +3163,11 @@ SELECT r.id, r.title, r.body, r.description,
             'name', COALESCE(p.display_name, p.name), 'symbol', p.symbol
         ) ORDER BY p.id)
         FROM report_pools rp
-        INNER JOIN pools p ON p.id = rp.pool_id
+        INNER JOIN pools p ON p.id = rp.pool_id AND ($2::BOOLEAN OR p.listing_status = 'approved')
         WHERE rp.report_id = r.id
     ), '[]'::JSONB) AS pools
 FROM reports r
-WHERE r.id = $1 AND ($2 OR (r.status = 'APPROVED' AND NOT account_retiring(r.author_address)));
+WHERE r.id = $1 AND ($2 OR (r.status = 'APPROVED' AND r.listing_status = 'approved' AND NOT r.regional_retired AND NOT account_retiring(r.author_address)));
 
 -- One post in any status, for its own author or for an operator.
 --
@@ -3085,9 +3180,9 @@ WHERE r.id = $1 AND ($2 OR (r.status = 'APPROVED' AND NOT account_retiring(r.aut
 -- /users/me/reports/:id. A row owned by someone else returns nothing, which the
 -- handler answers as 404 rather than 403.
 --
--- The projection must stay byte-identical to get-report's: an editor built on
--- this read sends every field back on an assign-all PUT, so a column missing
--- here is a field the editor erases.
+-- The columns must match get-report's: an editor built on this read sends
+-- every field back on an assign-all PUT. Keep existing Pool associations in
+-- this private representation even when a linked listing goes out of view.
 -- TestManagedReportDetailProjectionMatchesPublicDetail fails if they drift.
 --name: get-managed-report
 SELECT r.id, r.title, r.body, r.description,
@@ -3271,6 +3366,7 @@ FROM requested ref
 INNER JOIN vouchers v
     ON v.chain_id = ref.chain_id
     AND lower(v.address) = lower(ref.address)
+WHERE v.listing_status = 'approved'
 ORDER BY v.id;
 
 -- Resolve stable public pool identities to the numeric keys used by
@@ -3286,7 +3382,7 @@ FROM requested ref
 INNER JOIN pools p
     ON p.chain_id = ref.chain_id
     AND lower(p.address) = lower(ref.address)
-WHERE p.active
+WHERE (p.active AND p.listing_status = 'approved')
 ORDER BY p.id;
 
 -- How many of the given voucher ids belong to one address. Posts link vouchers
@@ -3335,12 +3431,12 @@ FROM (
     FROM offering_tags ot
     INNER JOIN offerings o ON o.id = ot.offering_id
     INNER JOIN vouchers v ON v.id = o.voucher_id
-    WHERE o.available AND v.active AND v.geo_lat IS NOT NULL
+    WHERE o.available AND v.active AND v.listing_status = 'approved' AND v.geo_lat IS NOT NULL
     UNION
     SELECT vt.tag_value
     FROM voucher_tags vt
     INNER JOIN vouchers v ON v.id = vt.voucher_id
-    WHERE v.active AND v.geo_lat IS NOT NULL
+    WHERE v.active AND v.listing_status = 'approved' AND v.geo_lat IS NOT NULL
 ) vocabulary
 ORDER BY tag_value;
 
@@ -3351,7 +3447,7 @@ SELECT DISTINCT ot.tag_value
 FROM offering_tags ot
 INNER JOIN offerings o ON o.id = ot.offering_id
 INNER JOIN vouchers v ON v.id = o.voucher_id
-WHERE o.available AND v.active
+WHERE o.available AND v.active AND v.listing_status = 'approved'
     AND COALESCE(o.geo_lat, v.geo_lat) IS NOT NULL
     AND COALESCE(o.geo_lng, v.geo_lng) IS NOT NULL
 ORDER BY ot.tag_value;
@@ -3361,7 +3457,7 @@ ORDER BY ot.tag_value;
 --name: list-pool-tag-vocabulary
 SELECT DISTINCT pt.tag_value
 FROM pool_tags pt
-JOIN pools p ON p.id = pt.pool_id AND p.active
+JOIN pools p ON p.id = pt.pool_id AND (p.active AND p.listing_status = 'approved')
 ORDER BY pt.tag_value;
 
 -- The report tag facet vocabulary: tags carried by reports the feed can actually
@@ -3371,7 +3467,7 @@ ORDER BY pt.tag_value;
 SELECT DISTINCT rt.tag_value
 FROM report_tags rt
 INNER JOIN reports r ON r.id = rt.report_id
-WHERE r.status = 'APPROVED' AND NOT account_retiring(r.author_address)
+WHERE r.status = 'APPROVED' AND r.listing_status = 'approved' AND NOT r.regional_retired AND NOT account_retiring(r.author_address)
 ORDER BY rt.tag_value;
 
 -- Dashboard snapshot: lifetime stock plus windowed report creations.
@@ -3499,17 +3595,19 @@ SELECT owner_user_id FROM catalogs WHERE id=$1 FOR UPDATE;
 --name: get-curated-catalog
 SELECT c.id,c.name,c.description,c.image_url,c.location_name,c.geo_lat,c.geo_lng,
     u.blockchain_address AS owner_address,c.created_at,c.updated_at,
-    (SELECT count(*) FROM catalog_pools cp JOIN pools p ON p.id=cp.pool_id WHERE cp.catalog_id=c.id AND p.active) AS pool_count,
-    (SELECT count(*) FROM catalog_vouchers cv JOIN vouchers v ON v.id=cv.voucher_id WHERE cv.catalog_id=c.id AND v.active) AS voucher_count,
+    (SELECT count(*) FROM catalog_pools cp JOIN pools p ON p.id=cp.pool_id WHERE cp.catalog_id=c.id AND (p.active AND p.listing_status = 'approved')) AS pool_count,
+    (SELECT count(*) FROM catalog_vouchers cv JOIN vouchers v ON v.id=cv.voucher_id WHERE cv.catalog_id=c.id AND v.active AND v.listing_status = 'approved') AS voucher_count,
     NULL::float8 AS distance_meters,
     COALESCE((SELECT array_agg(ct.tag_value ORDER BY ct.tag_value) FROM catalog_tags ct WHERE ct.catalog_id=c.id), ARRAY[]::TEXT[]) AS tags
-FROM catalogs c JOIN users u ON u.id=c.owner_user_id WHERE c.id=$1 AND NOT user_retiring(c.owner_user_id);
+FROM catalogs c JOIN users u ON u.id=c.owner_user_id WHERE c.id=$1 AND NOT user_retiring(c.owner_user_id)
+    AND ($2::BOOLEAN OR (c.listing_status = 'approved' AND NOT c.regional_retired));
 
 --name: list-curated-catalogs-global
 WITH candidates AS MATERIALIZED (
     SELECT c.id, NULL::float8 AS distance_meters
     FROM catalogs c
     WHERE ($1::BIGINT=0 OR c.owner_user_id=$1) AND NOT user_retiring(c.owner_user_id)
+      AND ($1::BIGINT <> 0 OR (c.listing_status = 'approved' AND NOT c.regional_retired))
       AND ($2='' OR CASE WHEN $3 THEN (
             lower(c.name) LIKE lower($2)||'%' ESCAPE '\'
          OR lower(c.location_name) LIKE lower($2)||'%' ESCAPE '\'
@@ -3528,10 +3626,12 @@ WITH candidates AS MATERIALIZED (
           SELECT 1 FROM catalog_pools cp WHERE cp.catalog_id=c.id AND cp.pool_id=ANY($6::BIGINT[])
           UNION ALL
           SELECT 1 FROM catalog_vouchers cv
+          JOIN vouchers related_v ON related_v.id=cv.voucher_id AND related_v.listing_status = 'approved'
           JOIN pool_tokens pt ON pt.voucher_id=cv.voucher_id AND pt.is_allowed
           WHERE cv.catalog_id=c.id AND pt.pool_id=ANY($6::BIGINT[])
       )
-          OR EXISTS (SELECT 1 FROM catalog_vouchers held_cv WHERE held_cv.catalog_id=c.id AND held_cv.voucher_id=ANY($19::BIGINT[])))
+          OR EXISTS (SELECT 1 FROM catalog_vouchers held_cv
+              JOIN vouchers held_v ON held_v.id=held_cv.voucher_id AND held_v.listing_status = 'approved' WHERE held_cv.catalog_id=c.id AND held_cv.voucher_id=ANY($19::BIGINT[])))
       AND (NOT $9::BOOLEAN OR
           point(c.geo_lng,c.geo_lat) <@ box(point($10,$11),point($12,$13)) OR
           ($14::BOOLEAN AND point(c.geo_lng,c.geo_lat) <@ box(point($15,$16),point($17,$18))))
@@ -3541,8 +3641,8 @@ WITH candidates AS MATERIALIZED (
 )
 SELECT c.id,c.name,c.description,c.image_url,c.location_name,c.geo_lat,c.geo_lng,
     u.blockchain_address AS owner_address,c.created_at,c.updated_at,
-    (SELECT count(*) FROM catalog_pools cp JOIN pools p ON p.id=cp.pool_id WHERE cp.catalog_id=c.id AND p.active) AS pool_count,
-    (SELECT count(*) FROM catalog_vouchers cv JOIN vouchers v ON v.id=cv.voucher_id WHERE cv.catalog_id=c.id AND v.active) AS voucher_count,
+    (SELECT count(*) FROM catalog_pools cp JOIN pools p ON p.id=cp.pool_id WHERE cp.catalog_id=c.id AND (p.active AND p.listing_status = 'approved')) AS pool_count,
+    (SELECT count(*) FROM catalog_vouchers cv JOIN vouchers v ON v.id=cv.voucher_id WHERE cv.catalog_id=c.id AND v.active AND v.listing_status = 'approved') AS voucher_count,
     page.distance_meters,
     COALESCE((SELECT array_agg(ct.tag_value ORDER BY ct.tag_value) FROM catalog_tags ct WHERE ct.catalog_id=c.id), ARRAY[]::TEXT[]) AS tags
 FROM page JOIN catalogs c ON c.id=page.id JOIN users u ON u.id=c.owner_user_id
@@ -3558,6 +3658,7 @@ WITH candidates AS MATERIALIZED (
         )))) AS distance_meters
     FROM catalogs c
     WHERE ($1::BIGINT=0 OR c.owner_user_id=$1) AND NOT user_retiring(c.owner_user_id)
+      AND ($1::BIGINT <> 0 OR (c.listing_status = 'approved' AND NOT c.regional_retired))
       AND point(c.geo_lng,c.geo_lat) <@ box(point($9,$10),point($11,$12))
       AND CASE WHEN c.geo_lat BETWEEN -90 AND 90 AND c.geo_lng BETWEEN -180 AND 180
           THEN 2 * 6371008.8 * asin(sqrt(least(1.0,greatest(0.0,
@@ -3583,10 +3684,12 @@ WITH candidates AS MATERIALIZED (
           SELECT 1 FROM catalog_pools cp WHERE cp.catalog_id=c.id AND cp.pool_id=ANY($6::BIGINT[])
           UNION ALL
           SELECT 1 FROM catalog_vouchers cv
+          JOIN vouchers related_v ON related_v.id=cv.voucher_id AND related_v.listing_status = 'approved'
           JOIN pool_tokens pt ON pt.voucher_id=cv.voucher_id AND pt.is_allowed
           WHERE cv.catalog_id=c.id AND pt.pool_id=ANY($6::BIGINT[])
       )
-          OR EXISTS (SELECT 1 FROM catalog_vouchers held_cv WHERE held_cv.catalog_id=c.id AND held_cv.voucher_id=ANY($16::BIGINT[])))
+          OR EXISTS (SELECT 1 FROM catalog_vouchers held_cv
+              JOIN vouchers held_v ON held_v.id=held_cv.voucher_id AND held_v.listing_status = 'approved' WHERE held_cv.catalog_id=c.id AND held_cv.voucher_id=ANY($16::BIGINT[])))
 ), page AS MATERIALIZED (
     SELECT id,distance_meters FROM candidates
     WHERE $14::BIGINT=0 OR (distance_meters,id)>($13::float8,$14)
@@ -3594,8 +3697,8 @@ WITH candidates AS MATERIALIZED (
 )
 SELECT c.id,c.name,c.description,c.image_url,c.location_name,c.geo_lat,c.geo_lng,
     u.blockchain_address AS owner_address,c.created_at,c.updated_at,
-    (SELECT count(*) FROM catalog_pools cp JOIN pools p ON p.id=cp.pool_id WHERE cp.catalog_id=c.id AND p.active) AS pool_count,
-    (SELECT count(*) FROM catalog_vouchers cv JOIN vouchers v ON v.id=cv.voucher_id WHERE cv.catalog_id=c.id AND v.active) AS voucher_count,
+    (SELECT count(*) FROM catalog_pools cp JOIN pools p ON p.id=cp.pool_id WHERE cp.catalog_id=c.id AND (p.active AND p.listing_status = 'approved')) AS pool_count,
+    (SELECT count(*) FROM catalog_vouchers cv JOIN vouchers v ON v.id=cv.voucher_id WHERE cv.catalog_id=c.id AND v.active AND v.listing_status = 'approved') AS voucher_count,
     page.distance_meters,
     COALESCE((SELECT array_agg(ct.tag_value ORDER BY ct.tag_value) FROM catalog_tags ct WHERE ct.catalog_id=c.id), ARRAY[]::TEXT[]) AS tags
 FROM page JOIN catalogs c ON c.id=page.id JOIN users u ON u.id=c.owner_user_id
@@ -3616,6 +3719,7 @@ INSERT INTO catalog_tags(catalog_id,tag_value) VALUES($1,$2);
 WITH eligible AS (
     SELECT c.id FROM catalogs c
     WHERE ($1::BIGINT=0 OR c.owner_user_id=$1) AND NOT user_retiring(c.owner_user_id)
+      AND ($1::BIGINT <> 0 OR (c.listing_status = 'approved' AND NOT c.regional_retired))
       AND ($2='' OR CASE WHEN $3 THEN (
             lower(c.name) LIKE lower($2)||'%' ESCAPE '\'
          OR lower(c.location_name) LIKE lower($2)||'%' ESCAPE '\'
@@ -3628,10 +3732,11 @@ WITH eligible AS (
       AND (COALESCE(cardinality($4::BIGINT[]),0)=0 OR EXISTS (
           SELECT 1 FROM catalog_pools cp WHERE cp.catalog_id=c.id AND cp.pool_id=ANY($4::BIGINT[])
           UNION ALL
-          SELECT 1 FROM catalog_vouchers cv JOIN pool_tokens pt ON pt.voucher_id=cv.voucher_id AND pt.is_allowed
+          SELECT 1 FROM catalog_vouchers cv JOIN vouchers related_v ON related_v.id=cv.voucher_id AND related_v.listing_status = 'approved' JOIN pool_tokens pt ON pt.voucher_id=cv.voucher_id AND pt.is_allowed
           WHERE cv.catalog_id=c.id AND pt.pool_id=ANY($4::BIGINT[])
       )
-          OR EXISTS (SELECT 1 FROM catalog_vouchers held_cv WHERE held_cv.catalog_id=c.id AND held_cv.voucher_id=ANY($15::BIGINT[])))
+          OR EXISTS (SELECT 1 FROM catalog_vouchers held_cv
+              JOIN vouchers held_v ON held_v.id=held_cv.voucher_id AND held_v.listing_status = 'approved' WHERE held_cv.catalog_id=c.id AND held_cv.voucher_id=ANY($15::BIGINT[])))
       AND (NOT $5::BOOLEAN OR
           point(c.geo_lng,c.geo_lat) <@ box(point($6,$7),point($8,$9)) OR
           ($10::BOOLEAN AND point(c.geo_lng,c.geo_lat) <@ box(point($11,$12),point($13,$14))))
@@ -3644,6 +3749,7 @@ GROUP BY tt.value ORDER BY tt.value;
 WITH eligible AS (
     SELECT c.id FROM catalogs c
     WHERE ($1::BIGINT=0 OR c.owner_user_id=$1) AND NOT user_retiring(c.owner_user_id)
+      AND ($1::BIGINT <> 0 OR (c.listing_status = 'approved' AND NOT c.regional_retired))
       AND ($2='' OR CASE WHEN $3 THEN (
             lower(c.name) LIKE lower($2)||'%' ESCAPE '\'
          OR lower(c.location_name) LIKE lower($2)||'%' ESCAPE '\'
@@ -3656,10 +3762,11 @@ WITH eligible AS (
       AND (COALESCE(cardinality($4::BIGINT[]),0)=0 OR EXISTS (
           SELECT 1 FROM catalog_pools cp WHERE cp.catalog_id=c.id AND cp.pool_id=ANY($4::BIGINT[])
           UNION ALL
-          SELECT 1 FROM catalog_vouchers cv JOIN pool_tokens pt ON pt.voucher_id=cv.voucher_id AND pt.is_allowed
+          SELECT 1 FROM catalog_vouchers cv JOIN vouchers related_v ON related_v.id=cv.voucher_id AND related_v.listing_status = 'approved' JOIN pool_tokens pt ON pt.voucher_id=cv.voucher_id AND pt.is_allowed
           WHERE cv.catalog_id=c.id AND pt.pool_id=ANY($4::BIGINT[])
       )
-          OR EXISTS (SELECT 1 FROM catalog_vouchers held_cv WHERE held_cv.catalog_id=c.id AND held_cv.voucher_id=ANY($11::BIGINT[])))
+          OR EXISTS (SELECT 1 FROM catalog_vouchers held_cv
+              JOIN vouchers held_v ON held_v.id=held_cv.voucher_id AND held_v.listing_status = 'approved' WHERE held_cv.catalog_id=c.id AND held_cv.voucher_id=ANY($11::BIGINT[])))
       AND point(c.geo_lng,c.geo_lat) <@ box(point($7,$8),point($9,$10))
       AND 2 * 6371008.8 * asin(sqrt(least(1.0,greatest(0.0,
           power(sin(radians(c.geo_lat-$5::float8)/2),2)+cos(radians($5::float8))*cos(radians(c.geo_lat))*
@@ -3672,11 +3779,11 @@ GROUP BY tt.value ORDER BY tt.value;
 
 --name: add-curated-pool
 INSERT INTO catalog_pools(catalog_id,pool_id)
-SELECT $1,id FROM pools WHERE id=$2 AND active ON CONFLICT DO NOTHING;
+SELECT $1,id FROM pools WHERE id=$2 AND active AND listing_status = 'approved' ON CONFLICT DO NOTHING;
 
 --name: add-curated-voucher
 INSERT INTO catalog_vouchers(catalog_id,voucher_id)
-SELECT $1,id FROM vouchers WHERE id=$2 AND active ON CONFLICT DO NOTHING;
+SELECT $1,id FROM vouchers WHERE id=$2 AND active AND listing_status = 'approved' ON CONFLICT DO NOTHING;
 
 --name: remove-curated-pool
 DELETE FROM catalog_pools WHERE catalog_id=$1 AND pool_id=$2;
@@ -3691,10 +3798,10 @@ SELECT EXISTS(SELECT 1 FROM catalog_pools WHERE catalog_id=$1 AND pool_id=$2);
 SELECT EXISTS(SELECT 1 FROM catalog_vouchers WHERE catalog_id=$1 AND voucher_id=$2);
 
 --name: visible-curated-pool
-SELECT id FROM pools WHERE id=$1 AND active FOR SHARE;
+SELECT id FROM pools WHERE id=$1 AND active AND listing_status = 'approved' FOR SHARE;
 
 --name: visible-curated-voucher
-SELECT id FROM vouchers WHERE id=$1 AND active FOR SHARE;
+SELECT id FROM vouchers WHERE id=$1 AND active AND listing_status = 'approved' FOR SHARE;
 
 -- Wants use one identity-minimized projection across public, pool and owner
 -- reads. Lists deliberately project no contact PII; the detail statement below
@@ -3719,7 +3826,7 @@ WITH eligible AS (
     LEFT JOIN LATERAL (
         SELECT array_agg(x.tag_value ORDER BY x.tag_value) AS tags FROM want_tags x WHERE x.want_id=w.id
     ) wt ON true
-    WHERE w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
+    WHERE w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
       AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
       AND ($1='' OR CASE WHEN $2::BOOLEAN
           THEN lower(concat_ws(' ',w.name,w.description,w.location_name,array_to_string(wt.tags,' '))) LIKE lower($1)||'%' ESCAPE '\'
@@ -3729,9 +3836,9 @@ WITH eligible AS (
           ELSE COALESCE(wt.tags,ARRAY[]::TEXT[]) && $3::TEXT[] END)
       AND (COALESCE(cardinality($5::BIGINT[]),0)=0 OR EXISTS (
           SELECT 1 FROM vouchers v JOIN pool_tokens pt ON pt.voucher_id=v.id AND pt.is_allowed
-          WHERE v.active AND lower(v.owner_address)=lower(u.blockchain_address) AND pt.pool_id=ANY($5::BIGINT[])
+          WHERE v.active AND v.listing_status = 'approved' AND lower(v.owner_address)=lower(u.blockchain_address) AND pt.pool_id=ANY($5::BIGINT[])
       )
-          OR EXISTS (SELECT 1 FROM vouchers held_v WHERE held_v.active AND lower(held_v.owner_address)=lower(u.blockchain_address) AND held_v.id=ANY($21::BIGINT[])))
+          OR EXISTS (SELECT 1 FROM vouchers held_v WHERE held_v.active AND held_v.listing_status = 'approved' AND lower(held_v.owner_address)=lower(u.blockchain_address) AND held_v.id=ANY($21::BIGINT[])))
       AND (NOT $6::BOOLEAN OR
           point(w.geo_lng,w.geo_lat) <@ box(point($7,$8),point($9,$10)) OR
           ($16::BOOLEAN AND point(w.geo_lng,w.geo_lat) <@ box(point($17,$18),point($19,$20))))
@@ -3759,11 +3866,11 @@ WITH page AS (
             )))) END AS distance_meters,w.created_at,w.updated_at
         FROM wants w JOIN users u ON u.id=w.owner_user_id
         LEFT JOIN LATERAL (SELECT array_agg(x.tag_value ORDER BY x.tag_value) AS tags FROM want_tags x WHERE x.want_id=w.id) wt ON true
-        WHERE w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
+        WHERE w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
           AND ($1='' OR CASE WHEN $2::BOOLEAN THEN lower(concat_ws(' ',w.name,w.description,w.location_name,array_to_string(wt.tags,' '))) LIKE lower($1)||'%' ESCAPE '\' ELSE lower(concat_ws(' ',w.name,w.description,w.location_name,array_to_string(wt.tags,' '))) LIKE '%'||lower($1)||'%' ESCAPE '\' END)
           AND (COALESCE(cardinality($3::TEXT[]),0)=0 OR CASE WHEN $4::BOOLEAN THEN (SELECT count(DISTINCT tag) FROM unnest(COALESCE(wt.tags,ARRAY[]::TEXT[])) tag WHERE tag=ANY($3::TEXT[]))=cardinality($3::TEXT[]) ELSE COALESCE(wt.tags,ARRAY[]::TEXT[]) && $3::TEXT[] END)
-          AND (COALESCE(cardinality($5::BIGINT[]),0)=0 OR EXISTS (SELECT 1 FROM vouchers v JOIN pool_tokens pt ON pt.voucher_id=v.id AND pt.is_allowed WHERE v.active AND lower(v.owner_address)=lower(u.blockchain_address) AND pt.pool_id=ANY($5::BIGINT[]))
-          OR EXISTS (SELECT 1 FROM vouchers held_v WHERE held_v.active AND lower(held_v.owner_address)=lower(u.blockchain_address) AND held_v.id=ANY($21::BIGINT[])))
+          AND (COALESCE(cardinality($5::BIGINT[]),0)=0 OR EXISTS (SELECT 1 FROM vouchers v JOIN pool_tokens pt ON pt.voucher_id=v.id AND pt.is_allowed WHERE v.active AND v.listing_status = 'approved' AND lower(v.owner_address)=lower(u.blockchain_address) AND pt.pool_id=ANY($5::BIGINT[]))
+          OR EXISTS (SELECT 1 FROM vouchers held_v WHERE held_v.active AND held_v.listing_status = 'approved' AND lower(held_v.owner_address)=lower(u.blockchain_address) AND held_v.id=ANY($21::BIGINT[])))
           AND (NOT $6::BOOLEAN OR
               point(w.geo_lng,w.geo_lat) <@ box(point($7,$8),point($9,$10)) OR
               ($16::BOOLEAN AND point(w.geo_lng,w.geo_lat) <@ box(point($17,$18),point($19,$20))))
@@ -3792,11 +3899,11 @@ WITH page AS (
             )))) END AS distance_meters,w.created_at,w.updated_at
         FROM wants w JOIN users u ON u.id=w.owner_user_id
         LEFT JOIN LATERAL (SELECT array_agg(x.tag_value ORDER BY x.tag_value) AS tags FROM want_tags x WHERE x.want_id=w.id) wt ON true
-        WHERE w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
+        WHERE w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
           AND ($1='' OR CASE WHEN $2::BOOLEAN THEN lower(concat_ws(' ',w.name,w.description,w.location_name,array_to_string(wt.tags,' '))) LIKE lower($1)||'%' ESCAPE '\' ELSE lower(concat_ws(' ',w.name,w.description,w.location_name,array_to_string(wt.tags,' '))) LIKE '%'||lower($1)||'%' ESCAPE '\' END)
           AND (COALESCE(cardinality($3::TEXT[]),0)=0 OR CASE WHEN $4::BOOLEAN THEN (SELECT count(DISTINCT tag) FROM unnest(COALESCE(wt.tags,ARRAY[]::TEXT[])) tag WHERE tag=ANY($3::TEXT[]))=cardinality($3::TEXT[]) ELSE COALESCE(wt.tags,ARRAY[]::TEXT[]) && $3::TEXT[] END)
-          AND (COALESCE(cardinality($5::BIGINT[]),0)=0 OR EXISTS (SELECT 1 FROM vouchers v JOIN pool_tokens pt ON pt.voucher_id=v.id AND pt.is_allowed WHERE v.active AND lower(v.owner_address)=lower(u.blockchain_address) AND pt.pool_id=ANY($5::BIGINT[]))
-          OR EXISTS (SELECT 1 FROM vouchers held_v WHERE held_v.active AND lower(held_v.owner_address)=lower(u.blockchain_address) AND held_v.id=ANY($21::BIGINT[])))
+          AND (COALESCE(cardinality($5::BIGINT[]),0)=0 OR EXISTS (SELECT 1 FROM vouchers v JOIN pool_tokens pt ON pt.voucher_id=v.id AND pt.is_allowed WHERE v.active AND v.listing_status = 'approved' AND lower(v.owner_address)=lower(u.blockchain_address) AND pt.pool_id=ANY($5::BIGINT[]))
+          OR EXISTS (SELECT 1 FROM vouchers held_v WHERE held_v.active AND held_v.listing_status = 'approved' AND lower(held_v.owner_address)=lower(u.blockchain_address) AND held_v.id=ANY($21::BIGINT[])))
           AND (NOT $6::BOOLEAN OR
               point(w.geo_lng,w.geo_lat) <@ box(point($7,$8),point($9,$10)) OR
               ($16::BOOLEAN AND point(w.geo_lng,w.geo_lat) <@ box(point($17,$18),point($19,$20))))
@@ -3813,10 +3920,10 @@ SELECT * FROM page ORDER BY id DESC;
 WITH eligible AS (
     SELECT w.id FROM wants w JOIN users u ON u.id=w.owner_user_id
     LEFT JOIN LATERAL (SELECT array_agg(x.tag_value ORDER BY x.tag_value) AS tags FROM want_tags x WHERE x.want_id=w.id) wt ON true
-    WHERE w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
+    WHERE w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
       AND ($1='' OR CASE WHEN $2::BOOLEAN THEN lower(concat_ws(' ',w.name,w.description,w.location_name,array_to_string(wt.tags,' '))) LIKE lower($1)||'%' ESCAPE '\' ELSE lower(concat_ws(' ',w.name,w.description,w.location_name,array_to_string(wt.tags,' '))) LIKE '%'||lower($1)||'%' ESCAPE '\' END)
-      AND (COALESCE(cardinality($3::BIGINT[]),0)=0 OR EXISTS (SELECT 1 FROM vouchers v JOIN pool_tokens pt ON pt.voucher_id=v.id AND pt.is_allowed WHERE v.active AND lower(v.owner_address)=lower(u.blockchain_address) AND pt.pool_id=ANY($3::BIGINT[]))
-          OR EXISTS (SELECT 1 FROM vouchers held_v WHERE held_v.active AND lower(held_v.owner_address)=lower(u.blockchain_address) AND held_v.id=ANY($17::BIGINT[])))
+      AND (COALESCE(cardinality($3::BIGINT[]),0)=0 OR EXISTS (SELECT 1 FROM vouchers v JOIN pool_tokens pt ON pt.voucher_id=v.id AND pt.is_allowed WHERE v.active AND v.listing_status = 'approved' AND lower(v.owner_address)=lower(u.blockchain_address) AND pt.pool_id=ANY($3::BIGINT[]))
+          OR EXISTS (SELECT 1 FROM vouchers held_v WHERE held_v.active AND held_v.listing_status = 'approved' AND lower(held_v.owner_address)=lower(u.blockchain_address) AND held_v.id=ANY($17::BIGINT[])))
       AND (NOT $4::BOOLEAN OR
           point(w.geo_lng,w.geo_lat) <@ box(point($5,$6),point($7,$8)) OR
           ($12::BOOLEAN AND point(w.geo_lng,w.geo_lat) <@ box(point($13,$14),point($15,$16))))
@@ -3836,12 +3943,12 @@ SELECT w.id,w.owner_user_id,u.blockchain_address AS owner_address,w.name,w.descr
     COALESCE((SELECT array_agg(x.tag_value ORDER BY x.tag_value) FROM want_tags x WHERE x.want_id=w.id),ARRAY[]::TEXT[]) AS tags,
     NULL::FLOAT8 AS distance_meters,w.created_at,w.updated_at
 FROM wants w JOIN users u ON u.id=w.owner_user_id
-WHERE w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
+WHERE w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
   AND EXISTS (
       SELECT 1 FROM pools p
       JOIN pool_tokens pt ON pt.pool_id=p.id AND pt.is_allowed
-      JOIN vouchers v ON v.id=pt.voucher_id AND v.active
-      WHERE lower(p.address)=lower($1)
+      JOIN vouchers v ON v.id=pt.voucher_id AND v.active AND v.listing_status = 'approved'
+      WHERE p.listing_status = 'approved' AND lower(p.address)=lower($1)
         AND (lower(v.owner_address)=lower(u.blockchain_address)
           OR EXISTS (SELECT 1 FROM safe_signers ss
               WHERE ss.chain_id=v.chain_id
@@ -3859,12 +3966,12 @@ SELECT w.id,w.owner_user_id,u.blockchain_address AS owner_address,w.name,w.descr
     COALESCE((SELECT array_agg(x.tag_value ORDER BY x.tag_value) FROM want_tags x WHERE x.want_id=w.id),ARRAY[]::TEXT[]) AS tags,
     NULL::FLOAT8 AS distance_meters,w.created_at,w.updated_at
 FROM wants w JOIN users u ON u.id=w.owner_user_id
-WHERE w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
+WHERE w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
   AND EXISTS (
       SELECT 1 FROM pools p
       JOIN pool_tokens pt ON pt.pool_id=p.id AND pt.is_allowed
-      JOIN vouchers v ON v.id=pt.voucher_id AND v.active
-      WHERE lower(p.address)=lower($1)
+      JOIN vouchers v ON v.id=pt.voucher_id AND v.active AND v.listing_status = 'approved'
+      WHERE p.listing_status = 'approved' AND lower(p.address)=lower($1)
         AND (lower(v.owner_address)=lower(u.blockchain_address)
           OR EXISTS (SELECT 1 FROM safe_signers ss
               WHERE ss.chain_id=v.chain_id
@@ -3881,12 +3988,12 @@ SELECT * FROM (
         w.marker_icon,w.marker_color,COALESCE((SELECT array_agg(x.tag_value ORDER BY x.tag_value) FROM want_tags x WHERE x.want_id=w.id),ARRAY[]::TEXT[]) AS tags,
         NULL::FLOAT8 AS distance_meters,w.created_at,w.updated_at
     FROM wants w JOIN users u ON u.id=w.owner_user_id
-    WHERE w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
+    WHERE w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
       AND EXISTS (
           SELECT 1 FROM pools p
           JOIN pool_tokens pt ON pt.pool_id=p.id AND pt.is_allowed
-          JOIN vouchers v ON v.id=pt.voucher_id AND v.active
-          WHERE lower(p.address)=lower($1)
+          JOIN vouchers v ON v.id=pt.voucher_id AND v.active AND v.listing_status = 'approved'
+          WHERE p.listing_status = 'approved' AND lower(p.address)=lower($1)
             AND (lower(v.owner_address)=lower(u.blockchain_address)
               OR EXISTS (SELECT 1 FROM safe_signers ss
                   WHERE ss.chain_id=v.chain_id
@@ -3912,8 +4019,8 @@ JOIN users u ON lower(v.owner_address)=lower(u.blockchain_address)
           AND ss.safe_address=lower(v.owner_address)
           AND ss.signer=lower(u.blockchain_address))
 JOIN wants w ON w.owner_user_id=u.id
-WHERE lower(v.address)=lower($1) AND v.chain_id=$2 AND v.active
-  AND w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
+WHERE lower(v.address)=lower($1) AND v.chain_id=$2 AND v.active AND v.listing_status = 'approved'
+  AND w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
   AND $3::BIGINT=0
 ORDER BY w.id DESC LIMIT $4;
 
@@ -3930,8 +4037,8 @@ JOIN users u ON lower(v.owner_address)=lower(u.blockchain_address)
           AND ss.safe_address=lower(v.owner_address)
           AND ss.signer=lower(u.blockchain_address))
 JOIN wants w ON w.owner_user_id=u.id
-WHERE lower(v.address)=lower($1) AND v.chain_id=$2 AND v.active
-  AND w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
+WHERE lower(v.address)=lower($1) AND v.chain_id=$2 AND v.active AND v.listing_status = 'approved'
+  AND w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
   AND w.id<$3 ORDER BY w.id DESC LIMIT $4;
 
 --name: list-voucher-wants-prev
@@ -3948,8 +4055,8 @@ SELECT * FROM (
               AND ss.safe_address=lower(v.owner_address)
               AND ss.signer=lower(u.blockchain_address))
     JOIN wants w ON w.owner_user_id=u.id
-    WHERE lower(v.address)=lower($1) AND v.chain_id=$2 AND v.active
-      AND w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
+    WHERE lower(v.address)=lower($1) AND v.chain_id=$2 AND v.active AND v.listing_status = 'approved'
+      AND w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
       AND w.id>$3 ORDER BY w.id ASC LIMIT $4
 ) page ORDER BY id DESC;
 
@@ -3963,8 +4070,8 @@ SELECT v.id,v.chain_id,v.address,COALESCE(v.display_name,v.name,v.address) AS na
     v.decimals,v.icon_url,v.active
 FROM wants w
 JOIN users creator ON creator.id=w.owner_user_id
-JOIN vouchers v ON lower(v.owner_address)=lower(creator.blockchain_address) AND v.active
-WHERE w.id=$1 AND w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
+JOIN vouchers v ON lower(v.owner_address)=lower(creator.blockchain_address) AND v.active AND v.listing_status = 'approved'
+WHERE w.id=$1 AND w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
   AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
   AND $2::BIGINT=0
 ORDER BY v.id DESC LIMIT $3;
@@ -3975,8 +4082,8 @@ SELECT v.id,v.chain_id,v.address,COALESCE(v.display_name,v.name,v.address) AS na
     v.decimals,v.icon_url,v.active
 FROM wants w
 JOIN users creator ON creator.id=w.owner_user_id
-JOIN vouchers v ON lower(v.owner_address)=lower(creator.blockchain_address) AND v.active
-WHERE w.id=$1 AND w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
+JOIN vouchers v ON lower(v.owner_address)=lower(creator.blockchain_address) AND v.active AND v.listing_status = 'approved'
+WHERE w.id=$1 AND w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
   AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
   AND v.id<$2
 ORDER BY v.id DESC LIMIT $3;
@@ -3988,8 +4095,8 @@ SELECT * FROM (
         v.decimals,v.icon_url,v.active
     FROM wants w
     JOIN users creator ON creator.id=w.owner_user_id
-    JOIN vouchers v ON lower(v.owner_address)=lower(creator.blockchain_address) AND v.active
-    WHERE w.id=$1 AND w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
+    JOIN vouchers v ON lower(v.owner_address)=lower(creator.blockchain_address) AND v.active AND v.listing_status = 'approved'
+    WHERE w.id=$1 AND w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
       AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
       AND v.id>$2
     ORDER BY v.id ASC LIMIT $3
@@ -4001,16 +4108,16 @@ SELECT * FROM (
 --name: list-want-creator-pools
 SELECT p.id,p.chain_id,p.address,COALESCE(p.display_name,p.name,p.address) AS name,
     p.symbol,p.location_name,p.image_url,
-    (SELECT count(*) FROM pool_tokens member JOIN vouchers voucher ON voucher.id=member.voucher_id AND voucher.active WHERE member.pool_id=p.id AND member.is_allowed) AS voucher_count,
+    (SELECT count(*) FROM pool_tokens member JOIN vouchers voucher ON voucher.id=member.voucher_id AND voucher.active AND voucher.listing_status = 'approved' WHERE member.pool_id=p.id AND member.is_allowed) AS voucher_count,
     COALESCE((SELECT array_agg(tag.tag_value ORDER BY tag.tag_value) FROM pool_tags tag WHERE tag.pool_id=p.id),ARRAY[]::TEXT[]) AS tags
 FROM wants w
 JOIN users creator ON creator.id=w.owner_user_id
-JOIN pools p ON true
-WHERE w.id=$1 AND w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
+JOIN pools p ON p.listing_status = 'approved'
+WHERE w.id=$1 AND w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
   AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
   AND EXISTS (
       SELECT 1 FROM pool_tokens allowed
-      JOIN vouchers voucher ON voucher.id=allowed.voucher_id AND voucher.active
+      JOIN vouchers voucher ON voucher.id=allowed.voucher_id AND voucher.active AND voucher.listing_status = 'approved'
       WHERE allowed.pool_id=p.id AND allowed.is_allowed
         AND lower(voucher.owner_address)=lower(creator.blockchain_address)
   )
@@ -4020,16 +4127,16 @@ ORDER BY p.id DESC LIMIT $3;
 --name: list-want-creator-pools-next
 SELECT p.id,p.chain_id,p.address,COALESCE(p.display_name,p.name,p.address) AS name,
     p.symbol,p.location_name,p.image_url,
-    (SELECT count(*) FROM pool_tokens member JOIN vouchers voucher ON voucher.id=member.voucher_id AND voucher.active WHERE member.pool_id=p.id AND member.is_allowed) AS voucher_count,
+    (SELECT count(*) FROM pool_tokens member JOIN vouchers voucher ON voucher.id=member.voucher_id AND voucher.active AND voucher.listing_status = 'approved' WHERE member.pool_id=p.id AND member.is_allowed) AS voucher_count,
     COALESCE((SELECT array_agg(tag.tag_value ORDER BY tag.tag_value) FROM pool_tags tag WHERE tag.pool_id=p.id),ARRAY[]::TEXT[]) AS tags
 FROM wants w
 JOIN users creator ON creator.id=w.owner_user_id
-JOIN pools p ON true
-WHERE w.id=$1 AND w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
+JOIN pools p ON p.listing_status = 'approved'
+WHERE w.id=$1 AND w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
   AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
   AND EXISTS (
       SELECT 1 FROM pool_tokens allowed
-      JOIN vouchers voucher ON voucher.id=allowed.voucher_id AND voucher.active
+      JOIN vouchers voucher ON voucher.id=allowed.voucher_id AND voucher.active AND voucher.listing_status = 'approved'
       WHERE allowed.pool_id=p.id AND allowed.is_allowed
         AND lower(voucher.owner_address)=lower(creator.blockchain_address)
   )
@@ -4040,16 +4147,16 @@ ORDER BY p.id DESC LIMIT $3;
 SELECT * FROM (
     SELECT p.id,p.chain_id,p.address,COALESCE(p.display_name,p.name,p.address) AS name,
         p.symbol,p.location_name,p.image_url,
-        (SELECT count(*) FROM pool_tokens member JOIN vouchers voucher ON voucher.id=member.voucher_id AND voucher.active WHERE member.pool_id=p.id AND member.is_allowed) AS voucher_count,
+        (SELECT count(*) FROM pool_tokens member JOIN vouchers voucher ON voucher.id=member.voucher_id AND voucher.active AND voucher.listing_status = 'approved' WHERE member.pool_id=p.id AND member.is_allowed) AS voucher_count,
         COALESCE((SELECT array_agg(tag.tag_value ORDER BY tag.tag_value) FROM pool_tags tag WHERE tag.pool_id=p.id),ARRAY[]::TEXT[]) AS tags
     FROM wants w
     JOIN users creator ON creator.id=w.owner_user_id
-    JOIN pools p ON true
-    WHERE w.id=$1 AND w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
+    JOIN pools p ON p.listing_status = 'approved'
+    WHERE w.id=$1 AND w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
       AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
       AND EXISTS (
           SELECT 1 FROM pool_tokens allowed
-          JOIN vouchers voucher ON voucher.id=allowed.voucher_id AND voucher.active
+          JOIN vouchers voucher ON voucher.id=allowed.voucher_id AND voucher.active AND voucher.listing_status = 'approved'
           WHERE allowed.pool_id=p.id AND allowed.is_allowed
             AND lower(voucher.owner_address)=lower(creator.blockchain_address)
       )
@@ -4077,7 +4184,7 @@ SELECT w.id,w.owner_user_id,u.blockchain_address AS owner_address,w.name,w.descr
     NULL::FLOAT8 AS distance_meters,w.created_at,w.updated_at
 FROM wants w JOIN users u ON u.id=w.owner_user_id
 WHERE w.id=$1 AND (($2::BIGINT IS NOT NULL AND w.owner_user_id=$2) OR
-    ($2::BIGINT IS NULL AND w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)));
+    ($2::BIGINT IS NULL AND w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)));
 
 -- Full editor projection. Authorization is performed by the authenticated
 -- handler against owner_user_id (or an administrative role); this statement is
@@ -4118,11 +4225,11 @@ INSERT INTO want_tags(want_id,tag_value) VALUES($1,$2);
 
 --name: list-curated-pools
 SELECT p.id,p.chain_id,p.address,COALESCE(p.display_name,p.name,p.address) AS name,p.image_url
-FROM catalog_pools cp JOIN pools p ON p.id=cp.pool_id WHERE p.active AND cp.catalog_id=$1 AND p.id>$2 ORDER BY p.id LIMIT $3;
+FROM catalog_pools cp JOIN pools p ON p.id=cp.pool_id WHERE (p.active AND p.listing_status = 'approved') AND cp.catalog_id=$1 AND p.id>$2 ORDER BY p.id LIMIT $3;
 
 --name: list-curated-vouchers
 SELECT v.id,v.chain_id,v.address,COALESCE(v.display_name,v.name,v.address) AS name,v.icon_url AS image_url
-FROM catalog_vouchers cv JOIN vouchers v ON v.id=cv.voucher_id WHERE cv.catalog_id=$1 AND v.active AND v.id>$2 ORDER BY v.id LIMIT $3;
+FROM catalog_vouchers cv JOIN vouchers v ON v.id=cv.voucher_id WHERE cv.catalog_id=$1 AND v.active AND v.listing_status = 'approved' AND v.id>$2 ORDER BY v.id LIMIT $3;
 
 -- Unified public marketplace discovery. Request data crosses only as bound
 -- values; PostgreSQL owns relationship matching, ranking, distance and keyset
@@ -4154,7 +4261,7 @@ WITH raw AS MATERIALIZED (
         SELECT array_agg(x.tag_value ORDER BY x.tag_value) AS tags
         FROM offering_tags x WHERE x.offering_id=o.id
     ) ot ON true
-    WHERE o.available AND v.active
+    WHERE o.available AND v.active AND v.listing_status = 'approved'
       AND COALESCE(o.geo_lat,v.geo_lat) IS NOT NULL AND COALESCE(o.geo_lng,v.geo_lng) IS NOT NULL
       AND (COALESCE(cardinality($5::BIGINT[]),0)=0 OR EXISTS (
           SELECT 1 FROM pool_tokens pt WHERE pt.voucher_id=v.id AND pt.is_allowed AND pt.pool_id=ANY($5::BIGINT[])
@@ -4188,7 +4295,7 @@ WITH raw AS MATERIALIZED (
         SELECT string_agg(concat_ws(' ',o2.commodity_name,o2.description),' ') AS text
         FROM offerings o2 WHERE o2.voucher_id=v.id AND o2.available
     ) related ON true
-    WHERE v.active AND v.geo_lat IS NOT NULL AND v.geo_lng IS NOT NULL
+    WHERE v.active AND v.listing_status = 'approved' AND v.geo_lat IS NOT NULL AND v.geo_lng IS NOT NULL
       AND (point(v.geo_lng,v.geo_lat) <@ box(
               point(CASE WHEN $21::BOOLEAN THEN $22::FLOAT8 ELSE -180::FLOAT8 END,CASE WHEN $21::BOOLEAN THEN $23::FLOAT8 ELSE -90::FLOAT8 END),
               point(CASE WHEN $21::BOOLEAN THEN $24::FLOAT8 ELSE 180::FLOAT8 END,CASE WHEN $21::BOOLEAN THEN $25::FLOAT8 ELSE 90::FLOAT8 END)) OR
@@ -4205,7 +4312,7 @@ WITH raw AS MATERIALIZED (
         p.location_name,p.geo_lat::FLOAT8,p.geo_lng::FLOAT8,
         COALESCE(ptags.tags,ARRAY[]::TEXT[]),
         NULL,NULL,NULL,NULL,NULL,NULL,NULL::BIGINT,
-	        (SELECT count(*) FROM pool_tokens x JOIN vouchers v ON v.id=x.voucher_id WHERE x.pool_id=p.id AND x.is_allowed AND v.active)::BIGINT,
+	        (SELECT count(*) FROM pool_tokens x JOIN vouchers v ON v.id=x.voucher_id WHERE x.pool_id=p.id AND x.is_allowed AND v.active AND v.listing_status = 'approved')::BIGINT,
 	        NULL::TEXT,NULL::TEXT,NULL::TEXT,
         p.created_at,p.updated_at,
         lower(COALESCE(p.display_name,p.name,p.address)),
@@ -4218,11 +4325,11 @@ WITH raw AS MATERIALIZED (
     ) ptags ON true
     LEFT JOIN LATERAL (
         SELECT string_agg(concat_ws(' ',COALESCE(v.display_name,v.name),COALESCE(v.display_symbol,v.symbol),v.address,o.commodity_name,o.description),' ') AS text
-        FROM pool_tokens x JOIN vouchers v ON v.id=x.voucher_id AND v.active
+        FROM pool_tokens x JOIN vouchers v ON v.id=x.voucher_id AND v.active AND v.listing_status = 'approved'
         LEFT JOIN offerings o ON o.voucher_id=v.id AND o.available
         WHERE x.pool_id=p.id AND x.is_allowed
     ) related ON true
-    WHERE p.active AND p.geo_lat IS NOT NULL AND p.geo_lng IS NOT NULL
+    WHERE (p.active AND p.listing_status = 'approved') AND p.geo_lat IS NOT NULL AND p.geo_lng IS NOT NULL
       AND (COALESCE(cardinality($5::BIGINT[]),0)=0 OR p.id=ANY($5::BIGINT[]))
 
     UNION ALL
@@ -4240,7 +4347,7 @@ WITH raw AS MATERIALIZED (
     LEFT JOIN LATERAL (
         SELECT array_agg(x.tag_value ORDER BY x.tag_value) AS tags FROM want_tags x WHERE x.want_id=w.id
     ) wtags ON true
-    WHERE w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
+    WHERE w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
       AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
       AND (point(w.geo_lng,w.geo_lat) <@ box(
               point(CASE WHEN $21::BOOLEAN THEN $22::FLOAT8 ELSE -180::FLOAT8 END,CASE WHEN $21::BOOLEAN THEN $23::FLOAT8 ELSE -90::FLOAT8 END),
@@ -4249,10 +4356,10 @@ WITH raw AS MATERIALIZED (
       AND (COALESCE(cardinality($5::BIGINT[]),0)=0 OR EXISTS (
           SELECT 1 FROM vouchers v
           JOIN pool_tokens pt ON pt.voucher_id=v.id AND pt.is_allowed
-          WHERE v.active AND lower(v.owner_address)=lower(u.blockchain_address)
+          WHERE v.active AND v.listing_status = 'approved' AND lower(v.owner_address)=lower(u.blockchain_address)
             AND pt.pool_id=ANY($5::BIGINT[])
       )
-          OR EXISTS (SELECT 1 FROM vouchers held_v WHERE held_v.active AND lower(held_v.owner_address)=lower(u.blockchain_address) AND held_v.id=ANY($37::BIGINT[])))
+          OR EXISTS (SELECT 1 FROM vouchers held_v WHERE held_v.active AND held_v.listing_status = 'approved' AND lower(held_v.owner_address)=lower(u.blockchain_address) AND held_v.id=ANY($37::BIGINT[])))
 
     UNION ALL
     SELECT 'catalog',c.id::BIGINT,NULL::BIGINT,NULL::TEXT,c.name,c.description,NULL::TEXT,c.image_url,
@@ -4260,8 +4367,8 @@ WITH raw AS MATERIALIZED (
         c.location_name,c.geo_lat::FLOAT8,c.geo_lng::FLOAT8,
         COALESCE(ctags.tags,ARRAY[]::TEXT[]),
         NULL,NULL,NULL,NULL,NULL,NULL,
-        (SELECT count(*) FROM catalog_pools cp JOIN pools visible_pool ON visible_pool.id=cp.pool_id AND visible_pool.active WHERE cp.catalog_id=c.id)::BIGINT,
-	        (SELECT count(*) FROM catalog_vouchers cv JOIN vouchers v ON v.id=cv.voucher_id WHERE cv.catalog_id=c.id AND v.active)::BIGINT,
+        (SELECT count(*) FROM catalog_pools cp JOIN pools visible_pool ON visible_pool.id=cp.pool_id AND (visible_pool.active AND visible_pool.listing_status = 'approved') WHERE cp.catalog_id=c.id)::BIGINT,
+	        (SELECT count(*) FROM catalog_vouchers cv JOIN vouchers v ON v.id=cv.voucher_id WHERE cv.catalog_id=c.id AND v.active AND v.listing_status = 'approved')::BIGINT,
 	        NULL::TEXT,NULL::TEXT,NULL::TEXT,
         c.created_at,c.updated_at,lower(c.name),
         lower(concat_ws(' ',c.name,c.description,c.location_name,array_to_string(ctags.tags,' '))),
@@ -4270,13 +4377,14 @@ WITH raw AS MATERIALIZED (
     LEFT JOIN LATERAL (
         SELECT array_agg(x.tag_value ORDER BY x.tag_value) AS tags FROM catalog_tags x WHERE x.catalog_id=c.id
     ) ctags ON true
-	    WHERE NOT user_retiring(c.owner_user_id) AND (COALESCE(cardinality($5::BIGINT[]),0)=0 OR EXISTS (
+	    WHERE c.listing_status = 'approved' AND NOT c.regional_retired AND NOT user_retiring(c.owner_user_id) AND (COALESCE(cardinality($5::BIGINT[]),0)=0 OR EXISTS (
         SELECT 1 FROM catalog_pools cp WHERE cp.catalog_id=c.id AND cp.pool_id=ANY($5::BIGINT[])
         UNION ALL
-        SELECT 1 FROM catalog_vouchers cv JOIN pool_tokens x ON x.voucher_id=cv.voucher_id AND x.is_allowed
+        SELECT 1 FROM catalog_vouchers cv JOIN vouchers related_v ON related_v.id=cv.voucher_id AND related_v.listing_status = 'approved' JOIN pool_tokens x ON x.voucher_id=cv.voucher_id AND x.is_allowed
         WHERE cv.catalog_id=c.id AND x.pool_id=ANY($5::BIGINT[])
 	    )
-          OR EXISTS (SELECT 1 FROM catalog_vouchers held_cv WHERE held_cv.catalog_id=c.id AND held_cv.voucher_id=ANY($37::BIGINT[])))
+          OR EXISTS (SELECT 1 FROM catalog_vouchers held_cv
+              JOIN vouchers held_v ON held_v.id=held_cv.voucher_id AND held_v.listing_status = 'approved' WHERE held_cv.catalog_id=c.id AND held_cv.voucher_id=ANY($37::BIGINT[])))
 
 	    UNION ALL
 	    SELECT 'post',r.id::BIGINT,NULL::BIGINT,NULL::TEXT,r.title,r.description,NULL::TEXT,
@@ -4299,15 +4407,15 @@ WITH raw AS MATERIALIZED (
 	    ) rtags ON true
 	    LEFT JOIN LATERAL (
 	        SELECT COALESCE(v.display_name,v.name,v.address) AS name,v.symbol,v.display_symbol,v.address
-	        FROM report_vouchers rv JOIN vouchers v ON v.id=rv.voucher_id
+	        FROM report_vouchers rv JOIN vouchers v ON v.id=rv.voucher_id AND v.listing_status = 'approved'
 	        WHERE rv.report_id=r.id ORDER BY v.id LIMIT 1
 	    ) related_voucher ON true
 	    LEFT JOIN LATERAL (
 	        SELECT COALESCE(p.display_name,p.name,p.address) AS name,p.symbol
-	        FROM report_pools rp JOIN pools p ON p.id=rp.pool_id
+	        FROM report_pools rp JOIN pools p ON p.id=rp.pool_id AND p.listing_status = 'approved'
 	        WHERE rp.report_id=r.id ORDER BY p.id LIMIT 1
 	    ) related_pool ON true
-	    WHERE r.status='APPROVED' AND NOT account_retiring(r.author_address) AND r.geo_lat IS NOT NULL AND r.geo_lng IS NOT NULL
+	    WHERE r.status='APPROVED' AND r.listing_status = 'approved' AND NOT r.regional_retired AND NOT account_retiring(r.author_address) AND r.geo_lat IS NOT NULL AND r.geo_lng IS NOT NULL
 	      AND (point(r.geo_lng,r.geo_lat) <@ box(
 	              point(CASE WHEN $21::BOOLEAN THEN $22::FLOAT8 ELSE -180::FLOAT8 END,CASE WHEN $21::BOOLEAN THEN $23::FLOAT8 ELSE -90::FLOAT8 END),
 	              point(CASE WHEN $21::BOOLEAN THEN $24::FLOAT8 ELSE 180::FLOAT8 END,CASE WHEN $21::BOOLEAN THEN $25::FLOAT8 ELSE 90::FLOAT8 END)) OR
@@ -4316,11 +4424,12 @@ WITH raw AS MATERIALIZED (
 	          SELECT 1 FROM report_pools rp WHERE rp.report_id=r.id AND rp.pool_id=ANY($5::BIGINT[])
 	      ) OR EXISTS (
 	          SELECT 1 FROM report_vouchers rv
-	          JOIN vouchers credit_v ON credit_v.id=rv.voucher_id AND credit_v.active
+	          JOIN vouchers credit_v ON credit_v.id=rv.voucher_id AND credit_v.active AND credit_v.listing_status = 'approved'
 	          JOIN pool_tokens credit_pt ON credit_pt.voucher_id=credit_v.id AND credit_pt.is_allowed
 	          WHERE rv.report_id=r.id AND credit_pt.pool_id=ANY($5::BIGINT[])
 	      )
-          OR EXISTS (SELECT 1 FROM report_vouchers held_rv WHERE held_rv.report_id=r.id AND held_rv.voucher_id=ANY($37::BIGINT[])))
+          OR EXISTS (SELECT 1 FROM report_vouchers held_rv
+              JOIN vouchers held_v ON held_v.id=held_rv.voucher_id AND held_v.listing_status = 'approved' WHERE held_rv.report_id=r.id AND held_rv.voucher_id=ANY($37::BIGINT[])))
 	      AND (COALESCE(cardinality($32::BIGINT[]),0)=0 OR CASE WHEN $33::BOOLEAN THEN (
 	          SELECT count(*) FROM report_vouchers selected_rv
 	          WHERE selected_rv.report_id=r.id AND selected_rv.voucher_id=ANY($32::BIGINT[])
@@ -4333,7 +4442,7 @@ WITH raw AS MATERIALIZED (
 	              SELECT rp.pool_id FROM report_pools rp WHERE rp.report_id=r.id
 	              UNION
 	              SELECT pt.pool_id FROM report_vouchers rv
-	              JOIN vouchers related_v ON related_v.id=rv.voucher_id AND related_v.active
+	              JOIN vouchers related_v ON related_v.id=rv.voucher_id AND related_v.active AND related_v.listing_status = 'approved'
 	              JOIN pool_tokens pt ON pt.voucher_id=related_v.id AND pt.is_allowed
 	              WHERE rv.report_id=r.id
 	          ) matched WHERE matched.pool_id=ANY($34::BIGINT[])
@@ -4342,7 +4451,7 @@ WITH raw AS MATERIALIZED (
 	              SELECT rp.pool_id FROM report_pools rp WHERE rp.report_id=r.id
 	              UNION
 	              SELECT pt.pool_id FROM report_vouchers rv
-	              JOIN vouchers related_v ON related_v.id=rv.voucher_id AND related_v.active
+	              JOIN vouchers related_v ON related_v.id=rv.voucher_id AND related_v.active AND related_v.listing_status = 'approved'
 	              JOIN pool_tokens pt ON pt.voucher_id=related_v.id AND pt.is_allowed
 	              WHERE rv.report_id=r.id
 	          ) matched WHERE matched.pool_id=ANY($34::BIGINT[])
@@ -4442,7 +4551,7 @@ WITH raw AS MATERIALIZED (
         SELECT string_agg(concat_ws(' ',o2.commodity_name,o2.description),' ') AS text
         FROM offerings o2 WHERE o2.voucher_id=v.id AND o2.available
     ) related ON true
-    WHERE v.active AND v.geo_lat IS NOT NULL AND v.geo_lng IS NOT NULL
+    WHERE v.active AND v.listing_status = 'approved' AND v.geo_lat IS NOT NULL AND v.geo_lng IS NOT NULL
       AND (point(v.geo_lng,v.geo_lat) <@ box(
               point(CASE WHEN $9::BOOLEAN THEN $10::FLOAT8 ELSE -180::FLOAT8 END,CASE WHEN $9::BOOLEAN THEN $11::FLOAT8 ELSE -90::FLOAT8 END),
               point(CASE WHEN $9::BOOLEAN THEN $12::FLOAT8 ELSE 180::FLOAT8 END,CASE WHEN $9::BOOLEAN THEN $13::FLOAT8 ELSE 90::FLOAT8 END)) OR
@@ -4461,7 +4570,7 @@ WITH raw AS MATERIALIZED (
     LEFT JOIN LATERAL (
         SELECT array_agg(x.tag_value ORDER BY x.tag_value) AS tags FROM want_tags x WHERE x.want_id=w.id
     ) wtags ON true
-    WHERE w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
+    WHERE w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
       AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
       AND (point(w.geo_lng,w.geo_lat) <@ box(
               point(CASE WHEN $9::BOOLEAN THEN $10::FLOAT8 ELSE -180::FLOAT8 END,CASE WHEN $9::BOOLEAN THEN $11::FLOAT8 ELSE -90::FLOAT8 END),
@@ -4470,10 +4579,10 @@ WITH raw AS MATERIALIZED (
       AND (COALESCE(cardinality($5::BIGINT[]),0)=0 OR EXISTS (
           SELECT 1 FROM vouchers v
           JOIN pool_tokens pt ON pt.voucher_id=v.id AND pt.is_allowed
-          WHERE v.active AND lower(v.owner_address)=lower(u.blockchain_address)
+          WHERE v.active AND v.listing_status = 'approved' AND lower(v.owner_address)=lower(u.blockchain_address)
             AND pt.pool_id=ANY($5::BIGINT[])
       )
-          OR EXISTS (SELECT 1 FROM vouchers held_v WHERE held_v.active AND lower(held_v.owner_address)=lower(u.blockchain_address) AND held_v.id=ANY($26::BIGINT[])))
+          OR EXISTS (SELECT 1 FROM vouchers held_v WHERE held_v.active AND held_v.listing_status = 'approved' AND lower(held_v.owner_address)=lower(u.blockchain_address) AND held_v.id=ANY($26::BIGINT[])))
 
     UNION ALL
     SELECT 'pool',p.id::BIGINT,p.address::TEXT,COALESCE(p.display_name,p.name,p.address),
@@ -4487,11 +4596,11 @@ WITH raw AS MATERIALIZED (
     ) ptags ON true
     LEFT JOIN LATERAL (
         SELECT string_agg(concat_ws(' ',COALESCE(v.display_name,v.name),COALESCE(v.display_symbol,v.symbol),v.address,o.commodity_name,o.description),' ') AS text
-        FROM pool_tokens x JOIN vouchers v ON v.id=x.voucher_id AND v.active
+        FROM pool_tokens x JOIN vouchers v ON v.id=x.voucher_id AND v.active AND v.listing_status = 'approved'
         LEFT JOIN offerings o ON o.voucher_id=v.id AND o.available
         WHERE x.pool_id=p.id AND x.is_allowed
     ) related ON true
-    WHERE p.active AND p.geo_lat IS NOT NULL AND p.geo_lng IS NOT NULL
+    WHERE (p.active AND p.listing_status = 'approved') AND p.geo_lat IS NOT NULL AND p.geo_lng IS NOT NULL
       AND (point(p.geo_lng,p.geo_lat) <@ box(
               point(CASE WHEN $9::BOOLEAN THEN $10::FLOAT8 ELSE -180::FLOAT8 END,CASE WHEN $9::BOOLEAN THEN $11::FLOAT8 ELSE -90::FLOAT8 END),
               point(CASE WHEN $9::BOOLEAN THEN $12::FLOAT8 ELSE 180::FLOAT8 END,CASE WHEN $9::BOOLEAN THEN $13::FLOAT8 ELSE 90::FLOAT8 END)) OR
@@ -4506,7 +4615,7 @@ WITH raw AS MATERIALIZED (
     LEFT JOIN LATERAL (
         SELECT array_agg(x.tag_value ORDER BY x.tag_value) AS tags FROM catalog_tags x WHERE x.catalog_id=c.id
     ) ctags ON true
-    WHERE c.geo_lat IS NOT NULL AND c.geo_lng IS NOT NULL AND NOT user_retiring(c.owner_user_id)
+    WHERE c.geo_lat IS NOT NULL AND c.geo_lng IS NOT NULL AND c.listing_status = 'approved' AND NOT c.regional_retired AND NOT user_retiring(c.owner_user_id)
       AND (point(c.geo_lng,c.geo_lat) <@ box(
               point(CASE WHEN $9::BOOLEAN THEN $10::FLOAT8 ELSE -180::FLOAT8 END,CASE WHEN $9::BOOLEAN THEN $11::FLOAT8 ELSE -90::FLOAT8 END),
               point(CASE WHEN $9::BOOLEAN THEN $12::FLOAT8 ELSE 180::FLOAT8 END,CASE WHEN $9::BOOLEAN THEN $13::FLOAT8 ELSE 90::FLOAT8 END)) OR
@@ -4514,10 +4623,11 @@ WITH raw AS MATERIALIZED (
       AND (COALESCE(cardinality($5::BIGINT[]),0)=0 OR EXISTS (
         SELECT 1 FROM catalog_pools cp WHERE cp.catalog_id=c.id AND cp.pool_id=ANY($5::BIGINT[])
         UNION ALL
-        SELECT 1 FROM catalog_vouchers cv JOIN pool_tokens x ON x.voucher_id=cv.voucher_id AND x.is_allowed
+        SELECT 1 FROM catalog_vouchers cv JOIN vouchers related_v ON related_v.id=cv.voucher_id AND related_v.listing_status = 'approved' JOIN pool_tokens x ON x.voucher_id=cv.voucher_id AND x.is_allowed
         WHERE cv.catalog_id=c.id AND x.pool_id=ANY($5::BIGINT[])
       )
-          OR EXISTS (SELECT 1 FROM catalog_vouchers held_cv WHERE held_cv.catalog_id=c.id AND held_cv.voucher_id=ANY($26::BIGINT[])))
+          OR EXISTS (SELECT 1 FROM catalog_vouchers held_cv
+              JOIN vouchers held_v ON held_v.id=held_cv.voucher_id AND held_v.listing_status = 'approved' WHERE held_cv.catalog_id=c.id AND held_cv.voucher_id=ANY($26::BIGINT[])))
 
     UNION ALL
     SELECT 'post',r.id::BIGINT,r.id::TEXT,r.title,r.geo_lat::FLOAT8,r.geo_lng::FLOAT8,
@@ -4527,7 +4637,7 @@ WITH raw AS MATERIALIZED (
     LEFT JOIN LATERAL (
         SELECT array_agg(x.tag_value ORDER BY x.tag_value) AS tags FROM report_tags x WHERE x.report_id=r.id
     ) rtags ON true
-    WHERE r.status='APPROVED' AND NOT account_retiring(r.author_address) AND r.geo_lat IS NOT NULL AND r.geo_lng IS NOT NULL
+    WHERE r.status='APPROVED' AND r.listing_status = 'approved' AND NOT r.regional_retired AND NOT account_retiring(r.author_address) AND r.geo_lat IS NOT NULL AND r.geo_lng IS NOT NULL
       AND (point(r.geo_lng,r.geo_lat) <@ box(
               point(CASE WHEN $9::BOOLEAN THEN $10::FLOAT8 ELSE -180::FLOAT8 END,CASE WHEN $9::BOOLEAN THEN $11::FLOAT8 ELSE -90::FLOAT8 END),
               point(CASE WHEN $9::BOOLEAN THEN $12::FLOAT8 ELSE 180::FLOAT8 END,CASE WHEN $9::BOOLEAN THEN $13::FLOAT8 ELSE 90::FLOAT8 END)) OR
@@ -4537,11 +4647,12 @@ WITH raw AS MATERIALIZED (
           WHERE rp.report_id=r.id AND rp.pool_id=ANY($5::BIGINT[])
       ) OR EXISTS (
           SELECT 1 FROM report_vouchers rv
-          JOIN vouchers credit_v ON credit_v.id=rv.voucher_id AND credit_v.active
+          JOIN vouchers credit_v ON credit_v.id=rv.voucher_id AND credit_v.active AND credit_v.listing_status = 'approved'
           JOIN pool_tokens credit_pt ON credit_pt.voucher_id=credit_v.id AND credit_pt.is_allowed
           WHERE rv.report_id=r.id AND credit_pt.pool_id=ANY($5::BIGINT[])
       )
-          OR EXISTS (SELECT 1 FROM report_vouchers held_rv WHERE held_rv.report_id=r.id AND held_rv.voucher_id=ANY($26::BIGINT[])))
+          OR EXISTS (SELECT 1 FROM report_vouchers held_rv
+              JOIN vouchers held_v ON held_v.id=held_rv.voucher_id AND held_v.listing_status = 'approved' WHERE held_rv.report_id=r.id AND held_rv.voucher_id=ANY($26::BIGINT[])))
       AND ($20::TIMESTAMPTZ IS NULL OR r.created_at >= $20)
       AND (COALESCE(cardinality($21::BIGINT[]),0)=0 OR CASE WHEN $22::BOOLEAN THEN (
           SELECT count(*) FROM report_vouchers selected_rv
@@ -4555,7 +4666,7 @@ WITH raw AS MATERIALIZED (
               SELECT rp.pool_id FROM report_pools rp WHERE rp.report_id=r.id
               UNION
               SELECT pt.pool_id FROM report_vouchers rv
-              JOIN vouchers related_v ON related_v.id=rv.voucher_id AND related_v.active
+              JOIN vouchers related_v ON related_v.id=rv.voucher_id AND related_v.active AND related_v.listing_status = 'approved'
               JOIN pool_tokens pt ON pt.voucher_id=related_v.id AND pt.is_allowed
               WHERE rv.report_id=r.id
           ) matched WHERE matched.pool_id=ANY($23::BIGINT[])
@@ -4564,7 +4675,7 @@ WITH raw AS MATERIALIZED (
               SELECT rp.pool_id FROM report_pools rp WHERE rp.report_id=r.id
               UNION
               SELECT pt.pool_id FROM report_vouchers rv
-              JOIN vouchers related_v ON related_v.id=rv.voucher_id AND related_v.active
+              JOIN vouchers related_v ON related_v.id=rv.voucher_id AND related_v.active AND related_v.listing_status = 'approved'
               JOIN pool_tokens pt ON pt.voucher_id=related_v.id AND pt.is_allowed
               WHERE rv.report_id=r.id
           ) matched WHERE matched.pool_id=ANY($23::BIGINT[])
@@ -4669,7 +4780,7 @@ WITH raw AS MATERIALIZED (
         SELECT string_agg(concat_ws(' ',o2.commodity_name,o2.description),' ') AS text
         FROM offerings o2 WHERE o2.voucher_id=v.id AND o2.available
     ) related ON true
-    WHERE v.active AND v.geo_lat IS NOT NULL AND v.geo_lng IS NOT NULL
+    WHERE v.active AND v.listing_status = 'approved' AND v.geo_lat IS NOT NULL AND v.geo_lng IS NOT NULL
       AND (point(v.geo_lng,v.geo_lat) <@ box(
               point(CASE WHEN $8::BOOLEAN THEN $9::FLOAT8 ELSE -180::FLOAT8 END,CASE WHEN $8::BOOLEAN THEN $10::FLOAT8 ELSE -90::FLOAT8 END),
               point(CASE WHEN $8::BOOLEAN THEN $11::FLOAT8 ELSE 180::FLOAT8 END,CASE WHEN $8::BOOLEAN THEN $12::FLOAT8 ELSE 90::FLOAT8 END)) OR
@@ -4688,7 +4799,7 @@ WITH raw AS MATERIALIZED (
     LEFT JOIN LATERAL (
         SELECT array_agg(x.tag_value ORDER BY x.tag_value) AS tags FROM want_tags x WHERE x.want_id=w.id
     ) wtags ON true
-    WHERE w.status='OPEN' AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
+    WHERE w.status='OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND NOT user_retiring(w.owner_user_id) AND w.starts_at<=CURRENT_TIMESTAMP
       AND (w.expires_at IS NULL OR w.expires_at>CURRENT_TIMESTAMP)
       AND (point(w.geo_lng,w.geo_lat) <@ box(
               point(CASE WHEN $8::BOOLEAN THEN $9::FLOAT8 ELSE -180::FLOAT8 END,CASE WHEN $8::BOOLEAN THEN $10::FLOAT8 ELSE -90::FLOAT8 END),
@@ -4697,10 +4808,10 @@ WITH raw AS MATERIALIZED (
       AND (COALESCE(cardinality($5::BIGINT[]),0)=0 OR EXISTS (
           SELECT 1 FROM vouchers v
           JOIN pool_tokens pt ON pt.voucher_id=v.id AND pt.is_allowed
-          WHERE v.active AND lower(v.owner_address)=lower(u.blockchain_address)
+          WHERE v.active AND v.listing_status = 'approved' AND lower(v.owner_address)=lower(u.blockchain_address)
             AND pt.pool_id=ANY($5::BIGINT[])
       )
-          OR EXISTS (SELECT 1 FROM vouchers held_v WHERE held_v.active AND lower(held_v.owner_address)=lower(u.blockchain_address) AND held_v.id=ANY($25::BIGINT[])))
+          OR EXISTS (SELECT 1 FROM vouchers held_v WHERE held_v.active AND held_v.listing_status = 'approved' AND lower(held_v.owner_address)=lower(u.blockchain_address) AND held_v.id=ANY($25::BIGINT[])))
 
     UNION ALL
     SELECT 'pool',p.id::BIGINT,p.address::TEXT,COALESCE(p.display_name,p.name,p.address),
@@ -4714,11 +4825,11 @@ WITH raw AS MATERIALIZED (
     ) ptags ON true
     LEFT JOIN LATERAL (
         SELECT string_agg(concat_ws(' ',COALESCE(v.display_name,v.name),COALESCE(v.display_symbol,v.symbol),v.address,o.commodity_name,o.description),' ') AS text
-        FROM pool_tokens x JOIN vouchers v ON v.id=x.voucher_id AND v.active
+        FROM pool_tokens x JOIN vouchers v ON v.id=x.voucher_id AND v.active AND v.listing_status = 'approved'
         LEFT JOIN offerings o ON o.voucher_id=v.id AND o.available
         WHERE x.pool_id=p.id AND x.is_allowed
     ) related ON true
-    WHERE p.active AND p.geo_lat IS NOT NULL AND p.geo_lng IS NOT NULL
+    WHERE (p.active AND p.listing_status = 'approved') AND p.geo_lat IS NOT NULL AND p.geo_lng IS NOT NULL
       AND (point(p.geo_lng,p.geo_lat) <@ box(
               point(CASE WHEN $8::BOOLEAN THEN $9::FLOAT8 ELSE -180::FLOAT8 END,CASE WHEN $8::BOOLEAN THEN $10::FLOAT8 ELSE -90::FLOAT8 END),
               point(CASE WHEN $8::BOOLEAN THEN $11::FLOAT8 ELSE 180::FLOAT8 END,CASE WHEN $8::BOOLEAN THEN $12::FLOAT8 ELSE 90::FLOAT8 END)) OR
@@ -4733,7 +4844,7 @@ WITH raw AS MATERIALIZED (
     LEFT JOIN LATERAL (
         SELECT array_agg(x.tag_value ORDER BY x.tag_value) AS tags FROM catalog_tags x WHERE x.catalog_id=c.id
     ) ctags ON true
-    WHERE c.geo_lat IS NOT NULL AND c.geo_lng IS NOT NULL AND NOT user_retiring(c.owner_user_id)
+    WHERE c.geo_lat IS NOT NULL AND c.geo_lng IS NOT NULL AND c.listing_status = 'approved' AND NOT c.regional_retired AND NOT user_retiring(c.owner_user_id)
       AND (point(c.geo_lng,c.geo_lat) <@ box(
               point(CASE WHEN $8::BOOLEAN THEN $9::FLOAT8 ELSE -180::FLOAT8 END,CASE WHEN $8::BOOLEAN THEN $10::FLOAT8 ELSE -90::FLOAT8 END),
               point(CASE WHEN $8::BOOLEAN THEN $11::FLOAT8 ELSE 180::FLOAT8 END,CASE WHEN $8::BOOLEAN THEN $12::FLOAT8 ELSE 90::FLOAT8 END)) OR
@@ -4741,10 +4852,11 @@ WITH raw AS MATERIALIZED (
       AND (COALESCE(cardinality($5::BIGINT[]),0)=0 OR EXISTS (
         SELECT 1 FROM catalog_pools cp WHERE cp.catalog_id=c.id AND cp.pool_id=ANY($5::BIGINT[])
         UNION ALL
-        SELECT 1 FROM catalog_vouchers cv JOIN pool_tokens x ON x.voucher_id=cv.voucher_id AND x.is_allowed
+        SELECT 1 FROM catalog_vouchers cv JOIN vouchers related_v ON related_v.id=cv.voucher_id AND related_v.listing_status = 'approved' JOIN pool_tokens x ON x.voucher_id=cv.voucher_id AND x.is_allowed
         WHERE cv.catalog_id=c.id AND x.pool_id=ANY($5::BIGINT[])
       )
-          OR EXISTS (SELECT 1 FROM catalog_vouchers held_cv WHERE held_cv.catalog_id=c.id AND held_cv.voucher_id=ANY($25::BIGINT[])))
+          OR EXISTS (SELECT 1 FROM catalog_vouchers held_cv
+              JOIN vouchers held_v ON held_v.id=held_cv.voucher_id AND held_v.listing_status = 'approved' WHERE held_cv.catalog_id=c.id AND held_cv.voucher_id=ANY($25::BIGINT[])))
 
     UNION ALL
     SELECT 'post',r.id::BIGINT,r.id::TEXT,r.title,r.geo_lat::FLOAT8,r.geo_lng::FLOAT8,
@@ -4754,7 +4866,7 @@ WITH raw AS MATERIALIZED (
     LEFT JOIN LATERAL (
         SELECT array_agg(x.tag_value ORDER BY x.tag_value) AS tags FROM report_tags x WHERE x.report_id=r.id
     ) rtags ON true
-    WHERE r.status='APPROVED' AND NOT account_retiring(r.author_address) AND r.geo_lat IS NOT NULL AND r.geo_lng IS NOT NULL
+    WHERE r.status='APPROVED' AND r.listing_status = 'approved' AND NOT r.regional_retired AND NOT account_retiring(r.author_address) AND r.geo_lat IS NOT NULL AND r.geo_lng IS NOT NULL
       AND (point(r.geo_lng,r.geo_lat) <@ box(
               point(CASE WHEN $8::BOOLEAN THEN $9::FLOAT8 ELSE -180::FLOAT8 END,CASE WHEN $8::BOOLEAN THEN $10::FLOAT8 ELSE -90::FLOAT8 END),
               point(CASE WHEN $8::BOOLEAN THEN $11::FLOAT8 ELSE 180::FLOAT8 END,CASE WHEN $8::BOOLEAN THEN $12::FLOAT8 ELSE 90::FLOAT8 END)) OR
@@ -4764,11 +4876,12 @@ WITH raw AS MATERIALIZED (
           WHERE rp.report_id=r.id AND rp.pool_id=ANY($5::BIGINT[])
       ) OR EXISTS (
           SELECT 1 FROM report_vouchers rv
-          JOIN vouchers credit_v ON credit_v.id=rv.voucher_id AND credit_v.active
+          JOIN vouchers credit_v ON credit_v.id=rv.voucher_id AND credit_v.active AND credit_v.listing_status = 'approved'
           JOIN pool_tokens credit_pt ON credit_pt.voucher_id=credit_v.id AND credit_pt.is_allowed
           WHERE rv.report_id=r.id AND credit_pt.pool_id=ANY($5::BIGINT[])
       )
-          OR EXISTS (SELECT 1 FROM report_vouchers held_rv WHERE held_rv.report_id=r.id AND held_rv.voucher_id=ANY($25::BIGINT[])))
+          OR EXISTS (SELECT 1 FROM report_vouchers held_rv
+              JOIN vouchers held_v ON held_v.id=held_rv.voucher_id AND held_v.listing_status = 'approved' WHERE held_rv.report_id=r.id AND held_rv.voucher_id=ANY($25::BIGINT[])))
       AND ($19::TIMESTAMPTZ IS NULL OR r.created_at >= $19)
       AND (COALESCE(cardinality($20::BIGINT[]),0)=0 OR CASE WHEN $21::BOOLEAN THEN (
           SELECT count(*) FROM report_vouchers selected_rv
@@ -4782,7 +4895,7 @@ WITH raw AS MATERIALIZED (
               SELECT rp.pool_id FROM report_pools rp WHERE rp.report_id=r.id
               UNION
               SELECT pt.pool_id FROM report_vouchers rv
-              JOIN vouchers related_v ON related_v.id=rv.voucher_id AND related_v.active
+              JOIN vouchers related_v ON related_v.id=rv.voucher_id AND related_v.active AND related_v.listing_status = 'approved'
               JOIN pool_tokens pt ON pt.voucher_id=related_v.id AND pt.is_allowed
               WHERE rv.report_id=r.id
           ) matched WHERE matched.pool_id=ANY($22::BIGINT[])
@@ -4791,7 +4904,7 @@ WITH raw AS MATERIALIZED (
               SELECT rp.pool_id FROM report_pools rp WHERE rp.report_id=r.id
               UNION
               SELECT pt.pool_id FROM report_vouchers rv
-              JOIN vouchers related_v ON related_v.id=rv.voucher_id AND related_v.active
+              JOIN vouchers related_v ON related_v.id=rv.voucher_id AND related_v.active AND related_v.listing_status = 'approved'
               JOIN pool_tokens pt ON pt.voucher_id=related_v.id AND pt.is_allowed
               WHERE rv.report_id=r.id
           ) matched WHERE matched.pool_id=ANY($22::BIGINT[])
@@ -4908,7 +5021,7 @@ SELECT
     (
         SELECT count(*)
         FROM catalogs catalog
-        WHERE catalog.owner_user_id = u.id
+        WHERE catalog.owner_user_id = u.id AND NOT catalog.regional_retired
     ) AS catalogs_used,
     (
         SELECT count(*)
@@ -4920,7 +5033,7 @@ SELECT
     (
         SELECT count(*)
         FROM wants want
-        WHERE want.owner_user_id = u.id
+        WHERE want.owner_user_id = u.id AND NOT want.regional_retired
           AND want.status = 'OPEN'
           AND (want.expires_at IS NULL OR want.expires_at > CURRENT_TIMESTAMP)
     ) AS wants_used
@@ -5321,24 +5434,24 @@ SELECT * FROM (
         COALESCE(NULLIF(p.display_name, ''), p.name, p.symbol, p.address) AS resource_name,
         p.owner_address
     FROM pools p
-    WHERE $1::TEXT = 'pool' AND p.chain_id = $3::BIGINT AND p.active
+    WHERE $1::TEXT = 'pool' AND p.chain_id = $3::BIGINT AND (p.active AND p.listing_status = 'approved')
       AND lower(p.address) = lower($2::TEXT)
     UNION ALL
     SELECT 'voucher'::TEXT, v.address,
         COALESCE(NULLIF(v.display_name, ''), v.name, v.display_symbol, v.address), v.owner_address
     FROM vouchers v
-    WHERE $1::TEXT = 'voucher' AND v.chain_id = $3::BIGINT AND v.active
+    WHERE $1::TEXT = 'voucher' AND v.chain_id = $3::BIGINT AND v.active AND v.listing_status = 'approved'
       AND lower(v.address) = lower($2::TEXT)
     UNION ALL
     SELECT 'want'::TEXT, w.id::TEXT, w.name, u.blockchain_address
     FROM wants w JOIN users u ON u.id = w.owner_user_id
-    WHERE $1::TEXT = 'want' AND w.status = 'OPEN' AND w.id::TEXT = $2::TEXT
+    WHERE $1::TEXT = 'want' AND w.status = 'OPEN' AND w.listing_status = 'approved' AND NOT w.regional_retired AND w.id::TEXT = $2::TEXT
       AND NOT user_retiring(w.owner_user_id)
     UNION ALL
     SELECT 'catalog'::TEXT, c.id::TEXT, c.name, u.blockchain_address
     FROM catalogs c JOIN users u ON u.id = c.owner_user_id
     WHERE $1::TEXT = 'catalog' AND c.id::TEXT = $2::TEXT
-      AND NOT user_retiring(c.owner_user_id)
+      AND c.listing_status = 'approved' AND NOT c.regional_retired AND NOT user_retiring(c.owner_user_id)
 ) resource
 WHERE owner_address IS NOT NULL
 LIMIT 1;
@@ -5347,14 +5460,14 @@ LIMIT 1;
 SELECT v.address, COALESCE(NULLIF(v.display_name, ''), v.name, v.display_symbol, v.address) AS name,
     COALESCE(v.symbol, '') AS symbol, v.display_symbol
 FROM vouchers v
-WHERE v.chain_id = $1::BIGINT AND v.active AND lower(v.address) = lower($2::TEXT);
+WHERE v.chain_id = $1::BIGINT AND v.active AND v.listing_status = 'approved' AND lower(v.address) = lower($2::TEXT);
 
 --name: post-contact-target
 SELECT p.title, author.id AS author_id
 FROM reports p
 LEFT JOIN users author ON lower(author.blockchain_address) = lower(p.author_address)
     AND author.status = 'APPROVED' AND NOT user_retiring(author.id)
-WHERE p.id = $1::INT AND p.status = 'APPROVED' AND NOT account_retiring(p.author_address);
+WHERE p.id = $1::INT AND p.status = 'APPROVED' AND p.listing_status = 'approved' AND NOT p.regional_retired AND NOT account_retiring(p.author_address);
 
 --name: post-contact-for-requester
 SELECT r.id::TEXT AS id, r.post_id, r.post_title, r.requester_id, r.author_id,
@@ -5413,7 +5526,7 @@ JOIN reports p ON p.id = r.post_id
 JOIN users author ON author.id = r.author_id
 JOIN users requester ON requester.id = r.requester_id
 WHERE r.id = $1::UUID
-  AND r.status = 'pending' AND p.status = 'APPROVED'
+  AND r.status = 'pending' AND p.status = 'APPROVED' AND p.listing_status = 'approved' AND NOT p.regional_retired
   AND lower(p.author_address) = lower(author.blockchain_address)
   AND author.status = 'APPROVED' AND requester.status = 'APPROVED'
   AND NOT user_retiring(author.id) AND NOT user_retiring(requester.id)
@@ -5612,7 +5725,7 @@ RETURNING id;
 --name: load-router-pools
 SELECT p.id, p.address,
     COALESCE(p.display_name, p.name, '') AS name,
-    p.active,
+    (p.active AND p.listing_status = 'approved') AS active,
     COALESCE(p.quoter_type, '') AS quoter_type,
     COALESCE(p.token_registry_address, '') AS registry_address,
     COALESCE(p.limiter_address, '') AS limiter_address,
@@ -5639,7 +5752,7 @@ SELECT v.id, v.address,
     COALESCE(v.symbol, '') AS symbol, v.display_symbol,
     COALESCE(v.display_name, v.name, '') AS name,
     v.decimals,
-    v.active,
+    (v.active AND v.listing_status = 'approved') AS active,
     COALESCE(v.voucher_type, '') AS voucher_type
 FROM vouchers v
 WHERE v.chain_id = $1::INT
@@ -5807,3 +5920,493 @@ SELECT tracking_id::TEXT AS tracking_id, hop_index, pool_address, token_in, toke
 FROM routed_swap_hops
 WHERE tracking_id = ANY($1::UUID[])
 ORDER BY tracking_id, hop_index;
+
+--name: regional-authority-lock
+-- Serialize region policy, overlap checks and assignment changes.
+SELECT pg_advisory_xact_lock(910485, 1);
+
+--name: regional-authority-lock-actor
+SELECT u.role
+FROM users u
+WHERE u.id = $1::BIGINT AND LOWER(u.blockchain_address) = LOWER($2::TEXT)
+  AND u.status = 'APPROVED'
+  AND NOT EXISTS (SELECT 1 FROM account_retirements a WHERE a.user_id = u.id AND a.restored_at IS NULL)
+FOR UPDATE OF u;
+
+--name: regional-authority-lock-assignee
+SELECT u.id, u.role, u.status = 'APPROVED' AND
+    NOT EXISTS (SELECT 1 FROM account_retirements a WHERE a.user_id = u.id AND a.restored_at IS NULL)
+FROM users u
+WHERE LOWER(u.blockchain_address) = LOWER($1::TEXT)
+FOR UPDATE OF u;
+
+--name: regional-list-regions
+SELECT r.id::TEXT, r.name, r.country_code, r.active, r.revision, ST_AsGeoJSON(r.boundary, 15)::JSONB, r.listing_policies, r.listing_edit_policies,
+    COALESCE(
+        (SELECT JSONB_AGG(JSONB_BUILD_OBJECT('address', assigned.blockchain_address, 'username', assigned.username) ORDER BY assigned.id)
+        FROM marketplace_region_assignments a JOIN users assigned ON assigned.id = a.user_id
+        WHERE a.region_id = r.id AND ($2::BOOLEAN OR a.user_id = $1::BIGINT)
+          AND assigned.status = 'APPROVED' AND assigned.role = 'REGIONAL_ADMIN'
+          AND NOT EXISTS (SELECT 1 FROM account_retirements ar WHERE ar.user_id = assigned.id AND ar.restored_at IS NULL)),
+        '[]'::JSONB
+    ),
+    CASE WHEN $2::BOOLEAN THEN COALESCE((
+        SELECT JSONB_AGG(JSONB_BUILD_OBJECT(
+            'id', t.id::TEXT,
+            'kind', CASE WHEN t.user_id IS NULL THEN 'safe' ELSE 'account' END,
+            'address', COALESCE(u.blockchain_address, t.safe_address),
+            'username', u.username
+        ) ORDER BY t.id)
+        FROM marketplace_region_trust t LEFT JOIN users u ON u.id = t.user_id
+        WHERE t.region_id = r.id
+    ), '[]'::JSONB) END
+FROM marketplace_regions r
+WHERE ($3::BIGINT = 0 OR r.id = $3::BIGINT)
+  AND (
+    ($2::BOOLEAN AND EXISTS (
+        SELECT 1 FROM users actor
+        WHERE actor.id = $1::BIGINT AND LOWER(actor.blockchain_address) = LOWER($4::TEXT)
+          AND actor.status = 'APPROVED' AND actor.role IN ('ADMIN', 'SUPERADMIN')
+          AND NOT EXISTS (SELECT 1 FROM account_retirements ar WHERE ar.user_id = actor.id AND ar.restored_at IS NULL)
+    )) OR
+    (NOT $2::BOOLEAN AND r.active AND EXISTS (
+        SELECT 1
+        FROM marketplace_region_assignments a JOIN users actor ON actor.id = a.user_id
+        WHERE a.region_id = r.id AND a.user_id = $1::BIGINT AND LOWER(actor.blockchain_address) = LOWER($4::TEXT)
+          AND actor.status = 'APPROVED' AND actor.role = 'REGIONAL_ADMIN'
+          AND NOT EXISTS (SELECT 1 FROM account_retirements ar WHERE ar.user_id = actor.id AND ar.restored_at IS NULL)
+    ))
+  )
+ORDER BY LOWER(r.name), r.id;
+
+--name: regional-check-boundary
+WITH candidate AS (
+    SELECT ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON($1::JSONB), 4326)) AS boundary
+)
+SELECT ST_IsValid(boundary) AND NOT ST_IsEmpty(boundary)
+FROM candidate;
+
+--name: regional-find-overlap
+WITH candidate AS (
+    SELECT ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON($1::JSONB), 4326)) AS boundary
+)
+SELECT r.name FROM marketplace_regions r CROSS JOIN candidate c
+WHERE r.active AND r.id <> $2::BIGINT AND r.boundary && c.boundary
+  -- Inclusive edges do not overlap, but interior intersections and
+  -- containment both do.
+  AND ST_Relate(r.boundary, c.boundary, 'T********')
+ORDER BY r.id
+LIMIT 1;
+
+--name: regional-covering-regions
+SELECT id::TEXT, name
+FROM marketplace_regions
+WHERE active AND (
+    ST_Covers(boundary, ST_SetSRID(ST_MakePoint($1::FLOAT8, $2::FLOAT8), 4326))
+    OR (ABS($1::FLOAT8) = 180 AND ST_Covers(boundary, ST_SetSRID(ST_MakePoint(-$1::FLOAT8, $2::FLOAT8), 4326)))
+)
+ORDER BY id;
+
+--name: regional-lock-region
+SELECT active, revision FROM marketplace_regions WHERE id = $1::BIGINT FOR UPDATE;
+
+--name: regional-insert-region
+INSERT INTO marketplace_regions (name, country_code, active, boundary, listing_policies, listing_edit_policies)
+VALUES ($1::TEXT, $2::TEXT, $3::BOOLEAN, ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON($4::JSONB), 4326)), $5::JSONB, $6::JSONB)
+RETURNING id;
+
+--name: regional-update-region
+UPDATE marketplace_regions SET
+    name = $2::TEXT, country_code = $3::TEXT, active = $4::BOOLEAN,
+    boundary = ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON($5::JSONB), 4326)),
+    listing_policies = listing_policies || COALESCE($6::JSONB, '{}'::JSONB),
+    listing_edit_policies = listing_edit_policies || COALESCE($7::JSONB, '{}'::JSONB),
+    revision = revision + 1
+WHERE id = $1::BIGINT;
+
+--name: regional-clear-assignments
+DELETE FROM marketplace_region_assignments WHERE region_id = $1::BIGINT
+RETURNING user_id;
+
+--name: regional-set-assignments
+INSERT INTO marketplace_region_assignments (region_id, user_id)
+VALUES ($1::BIGINT, $2::BIGINT)
+ON CONFLICT DO NOTHING;
+
+--name: regional-remove-assignment
+DELETE FROM marketplace_region_assignments
+WHERE region_id = $1::BIGINT AND user_id = $2::BIGINT;
+
+--name: regional-set-role
+UPDATE users SET role = 'REGIONAL_ADMIN', updated_at = NOW()
+WHERE id = $1::BIGINT AND role <> 'REGIONAL_ADMIN';
+
+--name: regional-return-unassigned-to-user
+UPDATE users u SET role = 'USER', updated_at = NOW()
+WHERE u.id = $1::BIGINT AND u.role = 'REGIONAL_ADMIN'
+  AND NOT EXISTS (SELECT 1 FROM marketplace_region_assignments a WHERE a.user_id = u.id);
+
+--name: regional-insert-event
+INSERT INTO marketplace_region_events (region_id, actor_id, subject_id, event, revision)
+VALUES ($1::BIGINT, $2::BIGINT, $3::BIGINT, $4::TEXT, $5::BIGINT);
+
+--name: set-region-trusted-account
+INSERT INTO marketplace_region_trust (region_id, user_id)
+VALUES ($1::BIGINT, $2::BIGINT) ON CONFLICT DO NOTHING RETURNING id;
+
+--name: set-region-trusted-safe
+INSERT INTO marketplace_region_trust (region_id, chain_id, safe_address)
+VALUES ($1::BIGINT, $2::BIGINT, LOWER($3::TEXT)) ON CONFLICT DO NOTHING RETURNING id;
+
+--name: remove-region-trust
+DELETE FROM marketplace_region_trust WHERE region_id = $1::BIGINT AND id = $2::BIGINT RETURNING id;
+
+--name: bump-region-revision
+UPDATE marketplace_regions SET revision = revision + 1 WHERE id = $1::BIGINT;
+
+--name: record-region-trust-event
+INSERT INTO marketplace_region_trust_events (region_id, actor_id, grant_id, event, resource_ref, subject_id, safe_chain_id, safe_address)
+SELECT $1::BIGINT, $2::BIGINT, $3::BIGINT, $4::TEXT, $5::TEXT, t.user_id, t.chain_id, t.safe_address
+FROM (SELECT 1) event
+LEFT JOIN marketplace_region_trust t ON t.id = $3::BIGINT;
+
+--name: listing-policy-regions
+SELECT r.id, r.name, r.revision, COALESCE(r.listing_policies->>($7::TEXT), 'automatic'),
+    COALESCE(NULLIF(r.listing_edit_policies->>($7::TEXT), 'inherit'), r.listing_policies->>($7::TEXT), 'automatic'),
+    CASE WHEN $3::BIGINT <> 0 THEN (
+        SELECT t.id
+        FROM marketplace_region_trust t
+        JOIN users u ON u.id = $3::BIGINT AND LOWER(u.blockchain_address) = LOWER($4::TEXT)
+        WHERE t.region_id = r.id AND u.status = 'APPROVED'
+          AND NOT EXISTS (SELECT 1 FROM account_retirements a WHERE a.user_id = u.id AND a.restored_at IS NULL)
+          AND (t.user_id = u.id OR (t.chain_id = $5::BIGINT AND t.safe_address = LOWER($6::TEXT)))
+        ORDER BY t.id
+        LIMIT 1
+    ) END
+FROM marketplace_regions r
+WHERE r.active AND (
+    ST_Covers(r.boundary, ST_SetSRID(ST_MakePoint($1::FLOAT8, $2::FLOAT8), 4326))
+    OR (ABS($1::FLOAT8) = 180 AND ST_Covers(r.boundary, ST_SetSRID(ST_MakePoint(-$1::FLOAT8, $2::FLOAT8), 4326)))
+)
+ORDER BY r.id;
+
+--name: pool-listing-owner
+SELECT owner_address FROM pools WHERE LOWER(address) = LOWER($1::TEXT) AND chain_id = $2::BIGINT;
+
+--name: insert-listing-review
+INSERT INTO regional_listing_reviews (kind, resource_id, tracking_id, region_id, region_name, submitted_by)
+VALUES ('pool', $1::BIGINT, $2::UUID, $3::BIGINT, $4::TEXT, $5::BIGINT)
+RETURNING id;
+
+--name: attach-deployed-pool-listing
+WITH attached AS (
+    UPDATE regional_listing_reviews r
+    SET resource_id = $2::BIGINT
+    WHERE r.kind = 'pool' AND r.status = 'pending' AND r.resource_id IS NULL
+        AND r.tracking_id = (SELECT o.tracking_id FROM deployed_pools d JOIN otx o ON o.id = d.otx_id WHERE d.id = $1::BIGINT)
+    RETURNING r.id
+)
+UPDATE pools SET listing_status = 'pending', listing_review_id = attached.id
+FROM attached WHERE pools.id = $2::BIGINT;
+
+--name: pool-listing-current-review
+SELECT listing_review_id FROM pools WHERE id = $1::BIGINT;
+
+--name: supersede-listing-review
+UPDATE regional_listing_reviews SET status = 'superseded'
+WHERE id = $1::BIGINT AND status = 'pending';
+
+--name: attach-pool-listing-review
+UPDATE pools SET listing_status = 'pending', listing_review_id = $2::BIGINT WHERE id = $1::BIGINT;
+
+--name: pool-listing-visibility-revision
+SELECT revision FROM pool_listing_visibility_revision WHERE singleton;
+
+--name: listing-actor-role
+SELECT u.role::TEXT FROM users u
+WHERE u.id = $1::BIGINT AND LOWER(u.blockchain_address) = LOWER($2::TEXT)
+    AND u.status = 'APPROVED'
+    AND NOT EXISTS (SELECT 1 FROM account_retirements a WHERE a.user_id = u.id AND a.restored_at IS NULL);
+
+--name: pool-listing-review-current
+SELECT d.id::TEXT, d.kind, d.chain_id, d.address, d.name, d.status, d.region_name,
+    d.submitted_at, d.decided_at, d.denial_reason, d.username, d.profile_address, d.review_region_id,
+    d.submitted_by, d.action
+FROM regional_pool_listing_review_details d
+WHERE d.current_review AND d.resource_id = $1::BIGINT
+ORDER BY d.current_edit DESC LIMIT 1;
+
+--name: pool-listing-reviewer-assigned
+SELECT EXISTS (
+    SELECT 1 FROM marketplace_region_assignments
+    WHERE region_id = $1::BIGINT AND user_id = $2::BIGINT
+);
+
+--name: pool-listing-queue
+SELECT d.id::TEXT, d.kind, d.chain_id, d.address, d.name, d.status, d.region_name,
+    d.submitted_at, d.decided_at, d.denial_reason, d.username, d.profile_address, d.review_region_id,
+    d.submitted_by, d.action
+FROM regional_pool_listing_review_details d
+JOIN users actor ON actor.id = $1::BIGINT AND LOWER(actor.blockchain_address) = LOWER($2::TEXT)
+WHERE d.current_review AND d.active AND d.status = 'pending' AND ($3::BIGINT = 0 OR d.id < $3::BIGINT)
+  AND actor.status = 'APPROVED'
+  AND NOT EXISTS (SELECT 1 FROM account_retirements a WHERE a.user_id = actor.id AND a.restored_at IS NULL)
+  AND (actor.role IN ('ADMIN', 'SUPERADMIN') OR (
+      actor.role = 'REGIONAL_ADMIN' AND EXISTS (
+          SELECT 1 FROM marketplace_region_assignments r
+          WHERE r.region_id = d.review_region_id AND r.user_id = actor.id
+      )
+  ))
+ORDER BY d.id DESC LIMIT $4::BIGINT;
+
+--name: pool-listing-outcomes
+SELECT d.id::TEXT, d.kind, d.chain_id, d.address, d.name, d.status, d.region_name,
+    d.submitted_at, d.decided_at, d.denial_reason, d.username, d.profile_address, d.review_region_id,
+    d.submitted_by, d.action
+FROM regional_pool_listing_review_details d
+JOIN users actor ON actor.id = $1::BIGINT AND LOWER(actor.blockchain_address) = LOWER($2::TEXT)
+WHERE d.submitted_by = actor.id AND d.decided_at IS NOT NULL
+  AND ($3::BIGINT = 0 OR d.id < $3::BIGINT)
+  AND actor.status = 'APPROVED'
+  AND NOT EXISTS (SELECT 1 FROM account_retirements a WHERE a.user_id = actor.id AND a.restored_at IS NULL)
+ORDER BY d.id DESC LIMIT $4::BIGINT;
+
+--name: decide-pool-listing
+WITH decision AS (
+    UPDATE regional_listing_reviews SET status = $3::TEXT, decided_by = $4::BIGINT,
+        decided_at = CURRENT_TIMESTAMP, denial_reason = NULLIF($5::TEXT, ''), self_review = $6::BOOLEAN
+    WHERE id = $2::BIGINT AND resource_id = $1::BIGINT AND kind = 'pool' AND status = 'pending'
+    RETURNING id
+)
+UPDATE pools SET listing_status = $3::TEXT
+FROM decision WHERE pools.id = $1::BIGINT AND pools.listing_review_id = decision.id;
+
+--name: list-unavailable-pool-operations
+SELECT LOWER(address) FROM pools
+WHERE chain_id = $1::BIGINT AND LOWER(address) = ANY($2::TEXT[]) AND (NOT active OR listing_status <> 'approved');
+
+--name: current-pool-edit-version
+SELECT id::TEXT FROM regional_listing_reviews WHERE kind = 'pool' AND resource_id = $1::BIGINT AND current_edit;
+
+--name: current-pool-edit-proposal
+SELECT proposal, base_version FROM regional_listing_reviews WHERE id = $1::BIGINT AND current_edit;
+
+--name: close-pool-edit
+UPDATE regional_listing_reviews SET current_edit = FALSE,
+    status = CASE WHEN status = 'pending' THEN 'superseded' ELSE status END
+WHERE resource_id = $1::BIGINT AND current_edit AND id = $2::BIGINT;
+
+--name: insert-pool-edit-review
+INSERT INTO regional_listing_reviews (kind, resource_id, submitted_by, region_id, region_name,
+    action, current_edit, proposal, base_version, check_creation_policy)
+VALUES ('pool', $1::BIGINT, $2::BIGINT, $3::BIGINT, $4::TEXT,
+    'edit', TRUE, $5::JSONB, $6::TEXT, $7::BOOLEAN)
+RETURNING id::TEXT;
+
+--name: decide-pool-edit
+UPDATE regional_listing_reviews SET status = $3::TEXT, decided_by = $4::BIGINT,
+    decided_at = CURRENT_TIMESTAMP, denial_reason = NULLIF($5::TEXT, ''), self_review = $6::BOOLEAN,
+    current_edit = $3::TEXT = 'denied'
+WHERE resource_id = $1::BIGINT AND id = $2::BIGINT AND current_edit AND status = 'pending';
+
+--name: update-pool-listing-contacts
+UPDATE pools SET email = $2::TEXT, phone = $3::TEXT, website = $4::TEXT
+WHERE id = $1::BIGINT;
+
+--name: bump-pool-listing-visibility
+UPDATE pool_listing_visibility_revision SET revision = revision + 1 WHERE singleton;
+
+--name: regional-map-overlays
+SELECT r.id::TEXT, r.name, r.revision, ST_AsGeoJSON(r.display_boundary, 6)::JSONB
+FROM marketplace_region_assignments a
+JOIN marketplace_regions r ON r.id = a.region_id AND r.active
+JOIN users u ON u.id = a.user_id
+WHERE a.user_id = $1::BIGINT AND LOWER(u.blockchain_address) = LOWER($2::TEXT)
+  AND u.role = 'REGIONAL_ADMIN' AND u.status = 'APPROVED' AND NOT user_retiring(u.id)
+ORDER BY r.id;
+
+--name: get-regional-resource
+SELECT kind, resource_id, COALESCE(NULLIF(chain_id, 0), $3::BIGINT), ref, name, owner,
+    geo_lat, geo_lng, active, listing_status, listing_review_id, revision
+FROM regional_resource_refs
+WHERE kind = $1::TEXT AND LOWER(ref) = LOWER($2::TEXT) AND ($3::BIGINT = 0 OR chain_id IN (0, $3::BIGINT));
+
+--name: lock-regional-pool
+SELECT id FROM pools WHERE ($2::BIGINT = 0 OR chain_id = $2::BIGINT) AND LOWER(address) = LOWER($1::TEXT) FOR UPDATE;
+
+--name: lock-regional-voucher
+SELECT id FROM vouchers WHERE ($2::BIGINT = 0 OR chain_id = $2::BIGINT) AND LOWER(address) = LOWER($1::TEXT) FOR UPDATE;
+
+--name: lock-regional-want
+SELECT id FROM wants WHERE id = $1::BIGINT FOR UPDATE;
+
+--name: lock-regional-catalog
+SELECT id FROM catalogs WHERE id = $1::BIGINT FOR UPDATE;
+
+--name: lock-regional-post
+SELECT id FROM reports WHERE id = $1::BIGINT FOR UPDATE;
+
+--name: regional-listing-current
+SELECT id::TEXT, kind, chain_id, address, name, status, region_name, submitted_at, decided_at,
+    denial_reason, username, profile_address, review_region_id, submitted_by, action
+FROM regional_resource_review_details
+WHERE kind = $1::TEXT AND resource_id = $2::BIGINT AND current_review
+ORDER BY current_edit DESC LIMIT 1;
+
+--name: regional-listing-feed
+WITH actor AS MATERIALIZED (
+    SELECT id, role FROM users
+    WHERE id = $1::BIGINT AND LOWER(blockchain_address) = LOWER($2::TEXT)
+      AND status = 'APPROVED' AND NOT user_retiring(id)
+),
+work AS (
+    SELECT id, kind, chain_id, address, name, status, region_name, submitted_at, decided_at,
+        denial_reason, username, profile_address, review_region_id, submitted_by, action,
+        current_review, active
+    FROM regional_pool_listing_review_details
+    UNION ALL
+    SELECT id, kind, chain_id, address, name, status, region_name, submitted_at, decided_at,
+        denial_reason, username, profile_address, review_region_id, submitted_by, action,
+        current_review, active
+    FROM regional_resource_review_details
+)
+SELECT w.id::TEXT, w.kind, COALESCE(NULLIF(w.chain_id, 0), $6::BIGINT), w.address,
+    w.name, w.status, w.region_name, w.submitted_at, w.decided_at, w.denial_reason, w.username,
+    w.profile_address, w.review_region_id, w.submitted_by, w.action
+FROM work w CROSS JOIN actor
+WHERE ($3::BIGINT = 0 OR w.id < $3::BIGINT) AND (
+    ($5::BOOLEAN AND w.submitted_by = actor.id AND w.decided_at IS NOT NULL)
+    OR (NOT $5::BOOLEAN AND w.current_review AND w.active AND w.status = 'pending' AND (
+        actor.role IN ('ADMIN', 'SUPERADMIN') OR (
+            actor.role = 'REGIONAL_ADMIN' AND EXISTS (
+                SELECT 1 FROM marketplace_region_assignments a
+                WHERE a.region_id = w.review_region_id AND a.user_id = actor.id
+            )
+        )
+    ))
+)
+ORDER BY w.id DESC LIMIT $4::BIGINT;
+
+--name: regional-listing-pending-count
+WITH actor AS MATERIALIZED (
+    SELECT id, role FROM users
+    WHERE id = $1::BIGINT AND LOWER(blockchain_address) = LOWER($2::TEXT)
+      AND role IN ('ADMIN', 'SUPERADMIN', 'REGIONAL_ADMIN') AND status = 'APPROVED'
+      AND NOT user_retiring(id)
+),
+work AS (
+    SELECT review_region_id FROM regional_pool_listing_review_details
+    WHERE current_review AND active AND status = 'pending'
+    UNION ALL
+    SELECT review_region_id FROM regional_resource_review_details
+    WHERE current_review AND active AND status = 'pending'
+)
+SELECT COUNT(*) FROM work w CROSS JOIN actor
+WHERE actor.role IN ('ADMIN', 'SUPERADMIN') OR EXISTS (
+    SELECT 1 FROM marketplace_region_assignments a WHERE a.region_id = w.review_region_id AND a.user_id = actor.id
+);
+
+--name: insert-regional-listing
+INSERT INTO regional_listing_reviews (kind, resource_id, tracking_id, region_id, region_name, submitted_by)
+VALUES ($1::TEXT, $2::BIGINT, $3::UUID, $4::BIGINT, $5::TEXT, NULLIF($6::BIGINT, 0))
+RETURNING id;
+
+--name: attach-deployed-voucher-listing
+WITH attached AS (
+    UPDATE regional_listing_reviews r SET resource_id = $2::BIGINT
+    WHERE r.kind = 'voucher' AND r.status = 'pending' AND r.resource_id IS NULL
+        AND r.tracking_id = (SELECT o.tracking_id FROM deployed_tokens d JOIN otx o ON o.id = d.otx_id WHERE d.id = $1::BIGINT)
+    RETURNING r.id
+)
+UPDATE vouchers SET listing_status = 'pending', listing_review_id = attached.id
+FROM attached WHERE vouchers.id = $2::BIGINT;
+
+--name: set-voucher-listing-status
+UPDATE vouchers SET listing_status = $2::TEXT, listing_review_id = $3::BIGINT WHERE id = $1::BIGINT;
+
+--name: set-want-listing-status
+UPDATE wants SET listing_status = $2::TEXT, listing_review_id = $3::BIGINT WHERE id = $1::BIGINT;
+
+--name: set-catalog-listing-status
+UPDATE catalogs SET listing_status = $2::TEXT, listing_review_id = $3::BIGINT WHERE id = $1::BIGINT;
+
+--name: set-post-listing-status
+UPDATE reports SET listing_status = $2::TEXT, listing_review_id = $3::BIGINT WHERE id = $1::BIGINT;
+
+--name: current-regional-edit
+SELECT id::TEXT, proposal, base_version FROM regional_listing_reviews
+WHERE kind = $1::TEXT AND resource_id = $2::BIGINT AND current_edit;
+
+--name: close-regional-edit
+UPDATE regional_listing_reviews SET current_edit = FALSE,
+    status = CASE WHEN status = 'pending' THEN 'superseded' ELSE status END
+WHERE kind = $1::TEXT AND resource_id = $2::BIGINT AND id = $3::BIGINT AND current_edit;
+
+--name: insert-regional-edit
+INSERT INTO regional_listing_reviews (kind, resource_id, submitted_by, region_id, region_name,
+    action, current_edit, proposal, base_version, check_creation_policy)
+VALUES ($1::TEXT, $2::BIGINT, $3::BIGINT, $4::BIGINT, $5::TEXT, 'edit', TRUE, $6::JSONB, $7::TEXT, $8::BOOLEAN)
+RETURNING id::TEXT;
+
+--name: decide-regional-listing
+UPDATE regional_listing_reviews SET status = $4::TEXT, decided_by = $5::BIGINT, decided_at = CURRENT_TIMESTAMP,
+    denial_reason = NULLIF($6::TEXT, ''), self_review = $7::BOOLEAN,
+    current_edit = action = 'edit' AND $4::TEXT = 'denied'
+WHERE kind = $1::TEXT AND resource_id = $2::BIGINT AND id = $3::BIGINT AND status = 'pending';
+
+--name: set-want-regional-retired
+UPDATE wants SET regional_retired = $2::BOOLEAN WHERE id = $1::BIGINT AND regional_retired <> $2::BOOLEAN;
+
+--name: set-catalog-regional-retired
+UPDATE catalogs SET regional_retired = $2::BOOLEAN WHERE id = $1::BIGINT AND regional_retired <> $2::BOOLEAN;
+
+--name: set-post-regional-retired
+UPDATE reports SET regional_retired = $2::BOOLEAN WHERE id = $1::BIGINT AND regional_retired <> $2::BOOLEAN;
+
+--name: record-regional-retirement
+INSERT INTO regional_resource_retirement_events (kind, resource_id, actor_id, retired, reason)
+VALUES ($1::TEXT, $2::BIGINT, $3::BIGINT, $4::BOOLEAN, $5::TEXT);
+
+--name: regional-catalog-members
+SELECT id, kind, name, address FROM (
+    SELECT cv.voucher_id AS id, 'voucher'::TEXT AS kind, COALESCE(v.display_name, v.name, v.address) AS name, v.address
+    FROM catalog_vouchers cv JOIN vouchers v ON v.id = cv.voucher_id WHERE cv.catalog_id = $1::BIGINT
+    UNION ALL
+    SELECT cp.pool_id, 'pool', COALESCE(p.display_name, p.name, p.address), p.address
+    FROM catalog_pools cp JOIN pools p ON p.id = cp.pool_id WHERE cp.catalog_id = $1::BIGINT
+) members ORDER BY kind, id;
+
+--name: regional-policy-share-lock
+SELECT pg_advisory_xact_lock_shared(910485, 1);
+
+--name: supersede-regional-listing
+UPDATE regional_listing_reviews SET status = 'superseded'
+WHERE kind = $1::TEXT AND resource_id = $2::BIGINT AND action = 'newListing' AND status = 'pending';
+
+--name: voucher-listing-owner
+SELECT owner_address FROM vouchers WHERE LOWER(address) = LOWER($1::TEXT) AND ($2::BIGINT = 0 OR chain_id = $2::BIGINT);
+
+--name: list-regional-retired
+WITH actor AS MATERIALIZED (
+    SELECT id, role FROM users
+    WHERE id = $1::BIGINT AND LOWER(blockchain_address) = LOWER($2::TEXT)
+      AND role IN ('ADMIN', 'SUPERADMIN', 'REGIONAL_ADMIN') AND status = 'APPROVED'
+      AND NOT user_retiring(id)
+)
+SELECT s.kind, s.resource_id, s.ref, s.name
+FROM actor
+CROSS JOIN regional_resource_refs s
+WHERE NOT s.active AND s.chain_id IN (0, $3::BIGINT)
+  AND (s.kind, s.resource_id) > ($4::TEXT, $5::BIGINT)
+  AND (actor.role <> 'REGIONAL_ADMIN' OR EXISTS (
+    SELECT 1 FROM marketplace_regions r
+    WHERE r.active AND s.geo_lat IS NOT NULL AND s.geo_lng IS NOT NULL AND (
+        ST_Covers(r.boundary, ST_SetSRID(ST_MakePoint(s.geo_lng, s.geo_lat), 4326))
+        OR (ABS(s.geo_lng) = 180 AND ST_Covers(r.boundary, ST_SetSRID(ST_MakePoint(-s.geo_lng, s.geo_lat), 4326)))
+    )
+    HAVING count(*) = 1 AND EXISTS (
+        SELECT 1 FROM marketplace_region_assignments a
+        WHERE a.user_id = actor.id AND a.region_id = MAX(r.id)
+    )
+  ))
+ORDER BY s.kind, s.resource_id LIMIT $6::BIGINT;

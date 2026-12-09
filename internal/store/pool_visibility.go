@@ -9,7 +9,8 @@ import (
 )
 
 var (
-	ErrRetiredPool = errors.New("this pool is retired; new swaps and deposits are unavailable")
+	ErrRetiredPool  = errors.New("this pool is retired; new swaps and deposits are unavailable")
+	ErrUnlistedPool = errors.New("this pool is not approved for listing; new swaps and deposits are unavailable")
 )
 
 // ListManagedPools is called only from authenticated owner/admin routes. Public
@@ -51,7 +52,7 @@ func (pg *Pg) CheckPoolOperationsAllowed(ctx context.Context, tx pgx.Tx, chainID
 	if len(addresses) == 0 {
 		return nil
 	}
-	rows, err := tx.Query(ctx, `SELECT active FROM pools
+	rows, err := tx.Query(ctx, `SELECT active, listing_status FROM pools
 WHERE chain_id = $1 AND lower(address) = ANY($2::TEXT[])
 ORDER BY id FOR SHARE`, chainID, addresses)
 	if err != nil {
@@ -60,11 +61,15 @@ ORDER BY id FOR SHARE`, chainID, addresses)
 	defer rows.Close()
 	for rows.Next() {
 		var active bool
-		if err := rows.Scan(&active); err != nil {
+		var listingStatus ListingStatus
+		if err := rows.Scan(&active, &listingStatus); err != nil {
 			return err
 		}
 		if !active {
 			return ErrRetiredPool
+		}
+		if !listingStatus.Public() {
+			return ErrUnlistedPool
 		}
 	}
 	return rows.Err()

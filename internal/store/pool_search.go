@@ -31,7 +31,7 @@ SELECT p.id, p.chain_id, p.address, COALESCE(p.display_name, p.name) AS name,
     p.decimals, p.description, p.unit_of_account, p.location_name, p.geo_lat, p.geo_lng,
     p.email, p.website, p.phone, p.image_url, p.banner_url, p.terms,
     p.default_voucher_id, p.platform_contract_id, p.created_at, p.updated_at,
-    (SELECT COUNT(*) FROM pool_tokens pv JOIN vouchers member ON member.id = pv.voucher_id AND member.active WHERE pv.pool_id = p.id AND pv.is_allowed) AS voucher_count,
+    (SELECT COUNT(*) FROM pool_tokens pv JOIN vouchers member ON member.id = pv.voucher_id AND member.active AND member.listing_status = 'approved' WHERE pv.pool_id = p.id AND pv.is_allowed) AS voucher_count,
     COALESCE(pool_tag_list.tags, ARRAY[]::TEXT[]) AS tags
 FROM page
 INNER JOIN pools p ON p.id = page.id
@@ -55,15 +55,15 @@ func poolTextMatchesCTE(args *sqlArgs, filter CatalogFilter) string {
 	return `pool_text_matches AS MATERIALIZED (
     SELECT search_pool.id
     FROM pools search_pool
-    WHERE search_pool.active AND ` + poolMatch + `
+    WHERE search_pool.active AND search_pool.listing_status = 'approved' AND ` + poolMatch + `
     UNION
     SELECT search_token.pool_id AS id
     FROM vouchers search_voucher
     INNER JOIN pool_tokens search_token
         ON search_token.voucher_id = search_voucher.id
         AND search_token.is_allowed
-    WHERE search_voucher.active
-        AND EXISTS (SELECT 1 FROM pools matched_pool WHERE matched_pool.id = search_token.pool_id AND matched_pool.active)
+    WHERE search_voucher.active AND search_voucher.listing_status = 'approved'
+        AND EXISTS (SELECT 1 FROM pools matched_pool WHERE matched_pool.id = search_token.pool_id AND matched_pool.active AND matched_pool.listing_status = 'approved')
         AND ` + voucherMatch + `
 )`
 }
@@ -85,7 +85,7 @@ func composePoolPage(filter CatalogFilter, page CatalogPage, cursor, limit uint6
 			"    SELECT p.id\n" +
 			"    FROM pools p" +
 			whereClause(
-				"p.active",
+				poolPublicPredicate("p"),
 				assetOwnerPredicate(args, "p", filter),
 				catalogBoundsPredicate(args, filter.Bounds, "p.geo_lat", "p.geo_lng"),
 				nearbyPredicate(args, filter.Nearby, "p.geo_lat", "p.geo_lng"),
@@ -107,7 +107,7 @@ func composePoolPage(filter CatalogFilter, page CatalogPage, cursor, limit uint6
 			"    FROM pool_text_matches text_match\n" +
 			"    INNER JOIN pools p ON p.id = text_match.id" +
 			whereClause(
-				"p.active",
+				poolPublicPredicate("p"),
 				assetOwnerPredicate(args, "p", filter),
 				catalogBoundsPredicate(args, filter.Bounds, "p.geo_lat", "p.geo_lng"),
 				nearbyPredicate(args, filter.Nearby, "p.geo_lat", "p.geo_lng"),
@@ -146,7 +146,7 @@ func composePoolTagCounts(filter CatalogFilter) composed {
     SELECT p.id
 ` + from +
 		whereClause(
-			"p.active",
+			poolPublicPredicate("p"),
 			assetOwnerPredicate(args, "p", filter),
 			catalogBoundsPredicate(args, filter.Bounds, "p.geo_lat", "p.geo_lng"),
 			nearbyPredicate(args, filter.Nearby, "p.geo_lat", "p.geo_lng"),
@@ -175,7 +175,7 @@ func poolVoucherPredicate(args *sqlArgs, filter CatalogFilter) string {
 		return `(
             SELECT COUNT(*)
             FROM pool_tokens pv
-            JOIN vouchers member ON member.id = pv.voucher_id AND member.active
+            JOIN vouchers member ON member.id = pv.voucher_id AND member.active AND member.listing_status = 'approved'
             WHERE pv.pool_id = p.id
                 AND pv.is_allowed
                 AND pv.voucher_id = ANY(` + placeholder + `::BIGINT[])
@@ -184,7 +184,7 @@ func poolVoucherPredicate(args *sqlArgs, filter CatalogFilter) string {
 	return `EXISTS (
             SELECT 1
             FROM pool_tokens pv
-            JOIN vouchers member ON member.id = pv.voucher_id AND member.active
+            JOIN vouchers member ON member.id = pv.voucher_id AND member.active AND member.listing_status = 'approved'
             WHERE pv.pool_id = p.id
                 AND pv.is_allowed
                 AND pv.voucher_id = ANY(` + placeholder + `::BIGINT[])
@@ -208,7 +208,7 @@ func composePoolVoucherCounts(filter CatalogFilter) composed {
     SELECT p.id
 ` + from +
 		whereClause(
-			"p.active",
+			poolPublicPredicate("p"),
 			assetOwnerPredicate(args, "p", filter),
 			catalogBoundsPredicate(args, filter.Bounds, "p.geo_lat", "p.geo_lng"),
 			nearbyPredicate(args, filter.Nearby, "p.geo_lat", "p.geo_lng"),
@@ -219,7 +219,7 @@ SELECT v.id, v.chain_id, v.address, COALESCE(v.display_name, v.name) AS name, v.
     COUNT(*) AS match_count
 FROM candidates c
 INNER JOIN pool_tokens pv ON pv.pool_id = c.id AND pv.is_allowed
-INNER JOIN vouchers v ON v.id = pv.voucher_id AND v.active
+INNER JOIN vouchers v ON v.id = pv.voucher_id AND v.active AND v.listing_status = 'approved'
 GROUP BY v.id, v.display_name, v.chain_id, v.address, v.name, v.symbol, v.display_symbol
 ORDER BY lower(COALESCE(v.display_name, v.name)), v.id;`
 
@@ -279,4 +279,10 @@ func (pg *Pg) ListPoolVoucherFacets(
 		return nil, err
 	}
 	return facets, nil
+}
+
+// poolPublicPredicate is used in both result and facet queries. The existing
+// active predicate remains available to the planner's spatial partial indexes.
+func poolPublicPredicate(alias string) string {
+	return alias + ".active AND " + alias + ".listing_status = 'approved'"
 }

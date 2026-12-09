@@ -56,6 +56,14 @@ func TestManagedReportDetailProjectionMatchesPublicDetail(t *testing.T) {
 	if !ok {
 		t.Fatalf("get-managed-report has no FROM reports r: %q", queries.GetManagedReport)
 	}
+	// Public reads suppress unapproved resource links. Managed reads retain them
+	// so an unrelated edit does not silently remove an existing association.
+	for _, predicate := range []string{" AND ($2::BOOLEAN OR p.listing_status = 'approved')", " AND ($2::BOOLEAN OR v.listing_status = 'approved')"} {
+		if strings.Count(public, predicate) != 1 || strings.Contains(managed, predicate) {
+			t.Fatalf("unexpected publication predicate %q", predicate)
+		}
+		public = strings.Replace(public, predicate, "", 1)
+	}
 	if public != managed {
 		t.Fatalf("detail projections drifted.\npublic:\n%s\n\nmanaged:\n%s", public, managed)
 	}

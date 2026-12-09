@@ -87,9 +87,12 @@ type (
 		recipientLimiter        *marketRateLimiter
 		messageLimiter          *marketRateLimiter
 		marketFacets            *marketFacetCache
-		marketMapCache          *marketMapCache
+		marketMapCache          *responsePageCache
 		marketMapExecutor       *marketMapExecutor
 		marketMapLoads          singleflight.Group
+		voucherHolderCache      *responsePageCache
+		voucherHolderLoads      singleflight.Group
+		voucherHolderSlots      chan struct{}
 		retirementPreviewReader func(context.Context, pgx.Tx, store.RetirementResource) (store.RetirementPreview, error)
 		safePolicy              *safe.Policy
 		safeReader              safeStateReader
@@ -135,6 +138,8 @@ func New(o APIOpts) *API {
 		marketFacets:          newMarketFacetCache(time.Now),
 		marketMapCache:        newMarketMapCache(time.Now),
 		marketMapExecutor:     newMarketMapExecutor(),
+		voucherHolderCache:    newResponsePageCache(time.Now, voucherHolderCacheTTL, voucherHolderCacheBytes),
+		voucherHolderSlots:    make(chan struct{}, voucherHolderConcurrentReads),
 		creditRouter:          o.Router,
 		routeHorizon:          o.RouteDeadlineHorizon,
 		creditLimiter:         newMarketRateLimiter(creditQuoteRateLimit, creditQuoteRateBurst, time.Now),
@@ -321,7 +326,22 @@ func New(o APIOpts) *API {
 	apiGroup.Use(a.flexibleAuthMiddleware())
 	apiGroup.Use(a.revalidatePrivilegedRole())
 	apiGroup.Use(a.enforceRecoveryAccess())
+	apiGroup.GET("/regions/me", a.myRegions, a.requireUserAuth())
+	apiGroup.GET("/regions/me/overlay", a.myRegionOverlays, a.requireUserAuth())
+	apiGroup.GET("/listing-resources/retired", a.regionalRetiredResources, a.requireUserAuth())
+	apiGroup.GET("/listing-resources/:kind/:address", a.regionalResourceHandler(""), a.requireUserAuth())
+	for _, action := range []string{"decision", "retire", "restore", "discard", "resubmit"} {
+		apiGroup.POST("/listing-resources/:kind/:address/"+action, a.regionalResourceHandler(action), a.requireUserAuth())
+	}
+	apiGroup.POST("/regions/listing-preview", a.poolListingPreviewHandler, a.requireUserAuth())
+	apiGroup.GET("/listing-reviews", a.listingReviewsHandler, a.requireUserAuth())
+	apiGroup.GET("/pools/:address/listing-review", a.poolListingReviewHandler, a.requireUserAuth())
+	apiGroup.POST("/pools/:address/listing-review/decision", a.poolListingDecisionHandler, a.requireUserAuth())
+	apiGroup.POST("/pools/:address/listing-review/resubmit", a.poolListingResubmitHandler, a.requireUserAuth())
+	apiGroup.POST("/pools/:address/listing-review/discard", a.poolListingDiscardHandler, a.requireUserAuth())
 	apiGroup.GET("/vouchers/:address/info", a.voucherInfoHandler, a.requireUserAuth())
+	apiGroup.GET("/vouchers/:address/holders", a.voucherHoldersHandler, a.requireUserAuth())
+	apiGroup.GET("/vouchers/:address/holders/:safeAddress/profiles", a.voucherHolderSignerProfilesHandler, a.requireUserAuth())
 	apiGroup.GET("/pools/:address/info", a.poolInfoHandler, a.requireUserAuth())
 	apiGroup.GET("/wants/:id/contact", a.wantContactHandler, a.requireUserAuth())
 	apiGroup.GET("/wants/:id/edit", a.wantEditHandler, a.requireUserAuth())
@@ -338,6 +358,7 @@ func New(o APIOpts) *API {
 	apiGroup.POST("/pools/:address/reviews/:id/flag", a.poolReviewFlagHandler, a.requireUserAuth())
 	apiGroup.POST("/catalogs", a.curatedCatalogSaveHandler, a.requireUserAuth())
 	apiGroup.PUT("/catalogs/:id", a.curatedCatalogSaveHandler, a.requireUserAuth())
+	apiGroup.GET("/catalogs/:id/edit", a.curatedCatalogEditHandler, a.requireUserAuth())
 	apiGroup.DELETE("/catalogs/:id", a.curatedCatalogDeleteHandler, a.requireUserAuth())
 	apiGroup.GET("/catalogs/:id/membership", a.curatedMembershipHandler, a.requireUserAuth())
 	apiGroup.PUT("/catalogs/:id/pools/:poolId", a.curatedMembershipHandler, a.requireUserAuth())
@@ -507,6 +528,14 @@ func New(o APIOpts) *API {
 
 	// Administrative routes. Role mutation adds a second, superadmin-only guard.
 	adminGroup := apiGroup.Group("/admin", a.requireAdmin())
+	adminGroup.GET("/regions", a.listAdminRegions)
+	adminGroup.GET("/regions/countries", a.listRegionCountries)
+	adminGroup.GET("/regions/countries/:code", a.getRegionCountry)
+	adminGroup.POST("/regions", a.createAdminRegion)
+	adminGroup.PUT("/regions/:id", a.updateAdminRegion)
+	adminGroup.PUT("/regions/:id/assignments/:address", a.setAdminRegionAssignment)
+	adminGroup.POST("/regions/:id/trusted-accounts", a.addAdminRegionTrust)
+	adminGroup.DELETE("/regions/:id/trusted-accounts/:grant", a.removeAdminRegionTrust)
 	adminGroup.GET("/users", a.adminListUsersHandler)
 	adminGroup.PUT("/users/:address/role", a.adminUpdateUserRoleHandler, a.requireSuperAdmin())
 	adminGroup.POST("/users/:address/key-rotation", a.adminKeyRotationHandler, a.requireSuperAdmin())

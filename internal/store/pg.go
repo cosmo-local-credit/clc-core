@@ -14,6 +14,78 @@ import (
 
 type (
 	Queries struct {
+		ListRegionalRetired               string `query:"list-regional-retired"`
+		VoucherListingOwner               string `query:"voucher-listing-owner"`
+		SupersedeRegionalListing          string `query:"supersede-regional-listing"`
+		RegionalPolicyShareLock           string `query:"regional-policy-share-lock"`
+		RegionalMapOverlays               string `query:"regional-map-overlays"`
+		GetRegionalResource               string `query:"get-regional-resource"`
+		LockRegionalPool                  string `query:"lock-regional-pool"`
+		LockRegionalVoucher               string `query:"lock-regional-voucher"`
+		LockRegionalWant                  string `query:"lock-regional-want"`
+		LockRegionalCatalog               string `query:"lock-regional-catalog"`
+		LockRegionalPost                  string `query:"lock-regional-post"`
+		RegionalListingCurrent            string `query:"regional-listing-current"`
+		RegionalListingFeed               string `query:"regional-listing-feed"`
+		RegionalListingPendingCount       string `query:"regional-listing-pending-count"`
+		InsertRegionalListing             string `query:"insert-regional-listing"`
+		AttachDeployedVoucherListing      string `query:"attach-deployed-voucher-listing"`
+		SetVoucherListingStatus           string `query:"set-voucher-listing-status"`
+		SetWantListingStatus              string `query:"set-want-listing-status"`
+		SetCatalogListingStatus           string `query:"set-catalog-listing-status"`
+		SetPostListingStatus              string `query:"set-post-listing-status"`
+		CurrentRegionalEdit               string `query:"current-regional-edit"`
+		CloseRegionalEdit                 string `query:"close-regional-edit"`
+		InsertRegionalEdit                string `query:"insert-regional-edit"`
+		DecideRegionalListing             string `query:"decide-regional-listing"`
+		SetWantRegionalRetired            string `query:"set-want-regional-retired"`
+		SetCatalogRegionalRetired         string `query:"set-catalog-regional-retired"`
+		SetPostRegionalRetired            string `query:"set-post-regional-retired"`
+		RecordRegionalRetirement          string `query:"record-regional-retirement"`
+		RegionalCatalogMembers            string `query:"regional-catalog-members"`
+		SetRegionTrustedAccount           string `query:"set-region-trusted-account"`
+		SetRegionTrustedSafe              string `query:"set-region-trusted-safe"`
+		RemoveRegionTrust                 string `query:"remove-region-trust"`
+		BumpRegionRevision                string `query:"bump-region-revision"`
+		RecordRegionTrustEvent            string `query:"record-region-trust-event"`
+		PoolListingOwner                  string `query:"pool-listing-owner"`
+		CurrentPoolEditVersion            string `query:"current-pool-edit-version"`
+		CurrentPoolEditProposal           string `query:"current-pool-edit-proposal"`
+		ClosePoolEdit                     string `query:"close-pool-edit"`
+		InsertPoolEditReview              string `query:"insert-pool-edit-review"`
+		DecidePoolEdit                    string `query:"decide-pool-edit"`
+		UpdatePoolListingContacts         string `query:"update-pool-listing-contacts"`
+		BumpPoolListingVisibility         string `query:"bump-pool-listing-visibility"`
+		ListingPolicyRegions              string `query:"listing-policy-regions"`
+		InsertListingReview               string `query:"insert-listing-review"`
+		AttachDeployedPoolListing         string `query:"attach-deployed-pool-listing"`
+		PoolListingCurrentReview          string `query:"pool-listing-current-review"`
+		SupersedeListingReview            string `query:"supersede-listing-review"`
+		AttachPoolListingReview           string `query:"attach-pool-listing-review"`
+		PoolListingVisibilityRevision     string `query:"pool-listing-visibility-revision"`
+		ListingActorRole                  string `query:"listing-actor-role"`
+		PoolListingReviewCurrent          string `query:"pool-listing-review-current"`
+		PoolListingReviewerAssigned       string `query:"pool-listing-reviewer-assigned"`
+		PoolListingQueue                  string `query:"pool-listing-queue"`
+		PoolListingOutcomes               string `query:"pool-listing-outcomes"`
+		DecidePoolListing                 string `query:"decide-pool-listing"`
+		ListUnavailablePoolOperations     string `query:"list-unavailable-pool-operations"`
+		RegionalAuthorityLock             string `query:"regional-authority-lock"`
+		RegionalAuthorityLockActor        string `query:"regional-authority-lock-actor"`
+		RegionalAuthorityLockAssignee     string `query:"regional-authority-lock-assignee"`
+		RegionalListRegions               string `query:"regional-list-regions"`
+		RegionalCheckBoundary             string `query:"regional-check-boundary"`
+		RegionalFindOverlap               string `query:"regional-find-overlap"`
+		RegionalCoveringRegions           string `query:"regional-covering-regions"`
+		RegionalLockRegion                string `query:"regional-lock-region"`
+		RegionalInsertRegion              string `query:"regional-insert-region"`
+		RegionalUpdateRegion              string `query:"regional-update-region"`
+		RegionalClearAssignments          string `query:"regional-clear-assignments"`
+		RegionalSetAssignments            string `query:"regional-set-assignments"`
+		RegionalRemoveAssignment          string `query:"regional-remove-assignment"`
+		RegionalSetRole                   string `query:"regional-set-role"`
+		RegionalReturnUnassignedToUser    string `query:"regional-return-unassigned-to-user"`
+		RegionalInsertEvent               string `query:"regional-insert-event"`
 		CreateCuratedCatalog              string `query:"create-curated-catalog"`
 		UpdateCuratedCatalog              string `query:"update-curated-catalog"`
 		DeleteCuratedCatalog              string `query:"delete-curated-catalog"`
@@ -226,6 +298,10 @@ type (
 		ResolveLegacyWebAuthnCredential  string `query:"resolve-legacy-webauthn-credential"`
 		SetNonceIfHigher                 string `query:"set-nonce-if-higher"`
 
+		VoucherHolderSubject           string `query:"voucher-holder-subject"`
+		RegionalVoucherHolderAccess    string `query:"regional-voucher-holder-access"`
+		ListVoucherHolderIdentities    string `query:"list-voucher-holder-identities"`
+		VoucherHolderSignerProfiles    string `query:"voucher-holder-signer-profiles"`
 		ListVoucherMetadataByAddresses string `query:"list-voucher-metadata-by-addresses"`
 
 		ListPools                    string `query:"list-pools"`

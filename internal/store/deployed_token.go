@@ -16,34 +16,35 @@ const (
 
 type (
 	DeployedToken struct {
-		ID                 uint64    `db:"id"                   json:"id"`
-		OTXID              uint64    `db:"otx_id"               json:"otxId"`
-		PlatformContractID uint64    `db:"platform_contract_id" json:"platformContractId"`
-		Status             string    `db:"status"               json:"status"`
-		Address            *string   `db:"address"              json:"address"`
-		Symbol             string    `db:"symbol"               json:"symbol"`
-		DisplaySymbol      *string   `db:"display_symbol"       json:"displaySymbol"`
-		Name               string    `db:"name"                 json:"name"`
-		Decimals           uint8     `db:"decimals"             json:"decimals"`
-		Admin              string    `db:"admin"                json:"admin"`
-		Description        *string   `db:"description"          json:"description"`
-		Website            *string   `db:"website"              json:"website"`
-		Email              *string   `db:"email"                json:"email"`
-		Phone              *string   `db:"phone"                json:"phone"`
-		Terms              *string   `db:"terms"                json:"terms"`
-		VoucherUoa         *string   `db:"voucher_uoa"          json:"voucherUoa"`
-		VoucherValue       *float64  `db:"voucher_value"        json:"voucherValue"`
-		LocationName       *string   `db:"location_name"        json:"locationName"`
-		GeoLat             *float64  `db:"geo_lat"              json:"geoLat"`
-		GeoLng             *float64  `db:"geo_lng"              json:"geoLng"`
-		IconURL            *string   `db:"icon_url"             json:"iconUrl"`
-		BannerURL          *string   `db:"banner_url"           json:"bannerUrl"`
-		MarkerIcon         *string   `db:"marker_icon"          json:"markerIcon"`
-		MarkerColor        *string   `db:"marker_color"         json:"markerColor"`
-		Tags               []string  `db:"tags"                 json:"tags"`
-		TrackingID         string    `db:"tracking_id"          json:"trackingId"`
-		CreatedAt          time.Time `db:"created_at"           json:"createdAt"`
-		UpdatedAt          time.Time `db:"updated_at"           json:"updatedAt"`
+		ListingStatus      *ListingStatus `db:"listing_status" json:"listingStatus,omitempty"`
+		ID                 uint64         `db:"id"                   json:"id"`
+		OTXID              uint64         `db:"otx_id"               json:"otxId"`
+		PlatformContractID uint64         `db:"platform_contract_id" json:"platformContractId"`
+		Status             string         `db:"status"               json:"status"`
+		Address            *string        `db:"address"              json:"address"`
+		Symbol             string         `db:"symbol"               json:"symbol"`
+		DisplaySymbol      *string        `db:"display_symbol"       json:"displaySymbol"`
+		Name               string         `db:"name"                 json:"name"`
+		Decimals           uint8          `db:"decimals"             json:"decimals"`
+		Admin              string         `db:"admin"                json:"admin"`
+		Description        *string        `db:"description"          json:"description"`
+		Website            *string        `db:"website"              json:"website"`
+		Email              *string        `db:"email"                json:"email"`
+		Phone              *string        `db:"phone"                json:"phone"`
+		Terms              *string        `db:"terms"                json:"terms"`
+		VoucherUoa         *string        `db:"voucher_uoa"          json:"voucherUoa"`
+		VoucherValue       *float64       `db:"voucher_value"        json:"voucherValue"`
+		LocationName       *string        `db:"location_name"        json:"locationName"`
+		GeoLat             *float64       `db:"geo_lat"              json:"geoLat"`
+		GeoLng             *float64       `db:"geo_lng"              json:"geoLng"`
+		IconURL            *string        `db:"icon_url"             json:"iconUrl"`
+		BannerURL          *string        `db:"banner_url"           json:"bannerUrl"`
+		MarkerIcon         *string        `db:"marker_icon"          json:"markerIcon"`
+		MarkerColor        *string        `db:"marker_color"         json:"markerColor"`
+		Tags               []string       `db:"tags"                 json:"tags"`
+		TrackingID         string         `db:"tracking_id"          json:"trackingId"`
+		CreatedAt          time.Time      `db:"created_at"           json:"createdAt"`
+		UpdatedAt          time.Time      `db:"updated_at"           json:"updatedAt"`
 	}
 )
 
@@ -117,7 +118,8 @@ func (pg *Pg) UpsertVoucherFromDeploy(ctx context.Context, tx pgx.Tx, deployedTo
 	if _, err := tx.Exec(ctx, pg.queries.ReleasePromotedVoucherDisplayClaim, deployedTokenID); err != nil {
 		return 0, err
 	}
-	return voucherID, nil
+	_, err := tx.Exec(ctx, pg.queries.AttachDeployedVoucherListing, deployedTokenID, voucherID)
+	return voucherID, err
 }
 
 func (pg *Pg) InsertDeployedTokenTag(ctx context.Context, tx pgx.Tx, deployedTokenID uint64, tag string) error {

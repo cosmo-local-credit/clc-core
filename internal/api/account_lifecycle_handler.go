@@ -167,16 +167,16 @@ func accountReason(c *echo.Context) (accountRetirementWrite, error) {
 	return body, nil
 }
 
-// mayActOnAccount is the role hierarchy for Ban, Unban and Retire: an Admin acts
-// on Users, a Superadmin on Users and Admins, and nobody acts on a Superadmin or
-// on themselves. The server enforces it; hidden buttons are only a convenience.
+// mayActOnAccount is the role hierarchy for Ban, Unban and Retire.
+// Admins act on Users. Superadmins may also act on global and regional Admins.
+// Nobody acts on a Superadmin or on themselves.
 func mayActOnAccount(callerRole, callerAddress, targetRole, targetAddress string) bool {
 	if strings.EqualFold(callerAddress, targetAddress) {
 		return false
 	}
 	switch callerRole {
 	case string(store.UserRoleSuperadmin):
-		return targetRole == string(store.UserRoleUser) || targetRole == string(store.UserRoleAdmin)
+		return targetRole == string(store.UserRoleUser) || targetRole == string(store.UserRoleAdmin) || store.IsRegionalAdminRole(targetRole)
 	case string(store.UserRoleAdmin):
 		return targetRole == string(store.UserRoleUser)
 	}

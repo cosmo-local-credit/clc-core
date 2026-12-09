@@ -81,7 +81,7 @@ func TestGuestReceivesAvailableVoucherOfferings(t *testing.T) {
 			t.Errorf("offering %d voucher = %q, want %q", offering.ID, offering.VoucherAddress, address)
 		}
 	}
-	if got := res.Header().Get("Cache-Control"); got != "public, max-age=60, stale-while-revalidate=300" {
+	if got := res.Header().Get("Cache-Control"); got != "public, no-cache, must-revalidate" {
 		t.Errorf("Cache-Control = %q", got)
 	}
 	if vary := strings.Join(res.Header().Values("Vary"), ", "); !strings.Contains(vary, "Origin") {

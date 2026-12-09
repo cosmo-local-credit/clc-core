@@ -75,7 +75,7 @@ func composeMarketVoucherPage(
 			"    SELECT v.id\n" +
 			"    FROM vouchers v" +
 			whereClause(
-				"v.active",
+				"v.active AND v.listing_status = 'approved'",
 				"v.geo_lat IS NOT NULL",
 				catalogBoundsPredicate(args, viewport, "v.geo_lat", "v.geo_lng"),
 				assetOwnerPredicate(args, "v", filter),
@@ -95,7 +95,7 @@ func composeMarketVoucherPage(
 		"    SELECT v.id\n" +
 		"    FROM vouchers v" +
 		whereClause(
-			"v.active",
+			"v.active AND v.listing_status = 'approved'",
 			"v.geo_lat IS NOT NULL",
 			catalogBoundsPredicate(args, viewport, "v.geo_lat", "v.geo_lng"),
 			assetOwnerPredicate(args, "v", filter),
@@ -150,7 +150,7 @@ func composeMarketVoucherTagCounts(bounds *MarketVoucherBounds, filter CatalogFi
     SELECT v.id
     FROM vouchers v` +
 		whereClause(
-			"v.active",
+			"v.active AND v.listing_status = 'approved'",
 			"v.geo_lat IS NOT NULL",
 			catalogBoundsPredicate(args, viewport, "v.geo_lat", "v.geo_lng"),
 			assetOwnerPredicate(args, "v", filter),

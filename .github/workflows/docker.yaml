@@ -16,14 +16,15 @@ concurrency:
 jobs:
   # Watchtower deploys each :develop image to staging. Core applies migrations
   # at startup and exits if one fails, so never publish an image whose
-  # migrations the staging PostgreSQL image cannot apply.
+  # migrations the PostgreSQL 18/PostGIS test environment cannot apply.
+  # Verify the actual target database separately before merging the deployment.
   migrations:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgis/postgis:18-3.7-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -52,6 +53,7 @@ jobs:
           jq -e -s '
             any(.[]; .Action == "pass" and .Test == "TestMigrationsApplyToFreshDatabaseDB") and
             any(.[]; .Action == "pass" and .Test == "TestMigrationsUseDeployedExtensions") and
+            any(.[]; .Action == "pass" and .Test == "TestRegionalAuthorityUpgradeDB") and
             all(.[]; .Action != "skip" and .Action != "fail")
           ' /tmp/migration-tests.jsonl
 

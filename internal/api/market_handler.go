@@ -126,7 +126,8 @@ func setMarketCacheHeaders(c *echo.Context) {
 		header.Set("Cache-Control", "private, no-store")
 		return
 	}
-	header.Set("Cache-Control", "public, max-age=60, stale-while-revalidate=300")
+	// A listing decision or retirement takes effect on the next read.
+	header.Set("Cache-Control", "public, no-cache, must-revalidate")
 
 	for _, existing := range header.Values("Vary") {
 		for field := range strings.SplitSeq(existing, ",") {

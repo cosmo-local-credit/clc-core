@@ -235,6 +235,17 @@ func (w *SafeExecuteWorker) sendFromSystemSigner(ctx context.Context, trackingID
 	}
 	defer tx.Rollback(ctx)
 
+	targets, err := safe.PoolDepositTargets(exec.Calldata)
+	if err != nil {
+		return river.JobCancel(err)
+	}
+	if err := w.wc.store.CheckPoolOperationsAllowed(ctx, tx, w.wc.chainID, targets); err != nil {
+		if errors.Is(err, store.ErrRetiredPool) || errors.Is(err, store.ErrUnlistedPool) {
+			return river.JobCancel(err)
+		}
+		return err
+	}
+
 	systemKeypair, err := w.wc.store.LoadMasterSignerKey(ctx, tx)
 	if err != nil {
 		return err

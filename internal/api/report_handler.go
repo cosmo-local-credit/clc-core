@@ -256,8 +256,7 @@ func (a *API) reportByIDHandler(c *echo.Context) error {
 // reportCreateHandler creates a post attributed to the authenticated wallet.
 // authorAddress is never accepted from JSON: the JWT identity is the provenance
 // record, and allowing a caller to supply it would defeat the owner check on
-// later edits. Every post is published as it is created: there is no review
-// queue, and an administrator's remaining levers are reject and delete.
+// later edits. Regional approval is a separate publication state from Post moderation.
 func (a *API) reportCreateHandler(c *echo.Context) error {
 	report, relations, handled, err := a.bindReportWrite(c)
 	if handled || err != nil {
@@ -266,7 +265,7 @@ func (a *API) reportCreateHandler(c *echo.Context) error {
 
 	_, callerAddress, callerRole := getUserClaims(c)
 	ctx := c.Request().Context()
-	tx, err := a.store.Pool().Begin(ctx)
+	tx, err := a.beginListingWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -284,6 +283,11 @@ func (a *API) reportCreateHandler(c *echo.Context) error {
 		return handlePostgresError(c, err)
 	}
 
+	listingStatus, err := a.beginRegionalResourceListing(c, tx, store.ListingPost, id, strconv.FormatUint(id, 10), report.GeoLat, report.GeoLng)
+	if err != nil {
+		return regionalResourceError(c, err)
+	}
+
 	created, err := a.store.GetReportForMutation(ctx, tx, id)
 	if err != nil {
 		return handlePostgresError(c, err)
@@ -296,10 +300,11 @@ func (a *API) reportCreateHandler(c *echo.Context) error {
 		return handlePostgresError(c, err)
 	}
 
+	setPrivateNoStore(c)
 	return c.JSON(http.StatusCreated, apiresp.OKResponse{
 		Ok:          true,
 		Description: "Report created",
-		Result:      map[string]any{"report": created},
+		Result:      map[string]any{"report": created, "listingStatus": listingStatus},
 	})
 }
 
@@ -365,7 +370,7 @@ func (a *API) reportUpdateHandler(c *echo.Context) error {
 
 	_, callerAddress, callerRole := getUserClaims(c)
 	ctx := c.Request().Context()
-	tx, err := a.store.Pool().Begin(ctx)
+	tx, err := a.beginListingWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -379,19 +384,41 @@ func (a *API) reportUpdateHandler(c *echo.Context) error {
 		return handlePostgresError(c, err)
 	}
 	if !canUpdateReport(callerAddress, callerRole, authorAddress) {
-		return handleForbiddenError(c, "only the original author or an administrator may edit this report")
+		allowed, err := a.mayManageRegionalLocation(c, tx, store.ListingPost, strconv.FormatUint(id, 10), report.GeoLat, report.GeoLng, true)
+		if err != nil {
+			return regionalResourceError(c, err)
+		}
+		if !allowed {
+			return handleForbiddenError(c, "only the author or an authorized administrator may edit this Post")
+		}
 	}
 
 	// Database-backed relation validation follows authorization, so a caller
 	// who cannot edit this row cannot use it to probe tag or voucher existence.
-	if handled, err := a.resolveReportWriteRelations(c, tx, &report, relations, callerAddress, callerRole); handled || err != nil {
+	// A scoped operator cannot name associations the author could not use.
+	relationOwner := callerAddress
+	if store.IsRegionalAdminRole(callerRole) {
+		relationOwner = authorAddress
+	}
+	if handled, err := a.resolveReportWriteRelations(c, tx, &report, relations, relationOwner, callerRole); handled || err != nil {
 		return err
 	}
-	if err := a.store.UpdateReport(ctx, tx, id, report, callerAddress, reportUpdateStatus(callerRole)); err != nil {
-		return handlePostgresError(c, err)
+	resource, err := a.store.RegionalResource(ctx, tx, store.ListingPost, strconv.FormatUint(id, 10), a.chainID, false)
+	if err != nil {
+		return regionalResourceError(c, err)
 	}
-	if err := a.store.ReplaceReportRelations(ctx, tx, id, report); err != nil {
-		return handlePostgresError(c, err)
+	status := reportUpdateStatus(callerRole)
+	if store.IsRegionalAdminRole(callerRole) && !strings.EqualFold(callerAddress, authorAddress) {
+		status = nil
+	}
+	editVersion, handled, err := a.saveRegionalEdit(c, tx, resource,
+		regionalEditPayload{Report: &report, Modifier: callerAddress, ReportStatus: status},
+		report.ListingEditVersion)
+	if handled {
+		return err
+	}
+	if err != nil {
+		return regionalResourceError(c, err)
 	}
 
 	updated, err := a.store.GetReportForMutation(ctx, tx, id)
@@ -406,10 +433,15 @@ func (a *API) reportUpdateHandler(c *echo.Context) error {
 		return handlePostgresError(c, err)
 	}
 
+	setPrivateNoStore(c)
+	result := map[string]any{"report": updated, "listingStatus": resource.Status}
+	if editVersion != "" {
+		result["submittedEditVersion"] = editVersion
+	}
 	return c.JSON(http.StatusOK, apiresp.OKResponse{
 		Ok:          true,
 		Description: "Report updated",
-		Result:      map[string]any{"report": updated},
+		Result:      result,
 	})
 }
 
@@ -681,22 +713,23 @@ func normalizeReportWrite(req apiresp.ReportWriteRequest) (store.ReportWrite, re
 	}
 
 	return store.ReportWrite{
-		Title:        title,
-		Body:         req.Body,
-		Description:  req.Description,
-		ImageURL:     imageURL,
-		GeoLat:       req.GeoLat,
-		GeoLng:       req.GeoLng,
-		PeriodFrom:   req.PeriodFrom,
-		PeriodTo:     req.PeriodTo,
-		HostName:     optionalText(req.HostName),
-		Participants: optionalText(req.Participants),
-		TimeTaken:    optionalText(req.TimeTaken),
-		MarkerIcon:   markerIcon,
-		MarkerColor:  markerColor,
-		Tags:         tags,
-		Images:       images,
-		Attachments:  attachments,
+		ListingEditVersion: req.ListingEditVersion,
+		Title:              title,
+		Body:               req.Body,
+		Description:        req.Description,
+		ImageURL:           imageURL,
+		GeoLat:             req.GeoLat,
+		GeoLng:             req.GeoLng,
+		PeriodFrom:         req.PeriodFrom,
+		PeriodTo:           req.PeriodTo,
+		HostName:           optionalText(req.HostName),
+		Participants:       optionalText(req.Participants),
+		TimeTaken:          optionalText(req.TimeTaken),
+		MarkerIcon:         markerIcon,
+		MarkerColor:        markerColor,
+		Tags:               tags,
+		Images:             images,
+		Attachments:        attachments,
 	}, reportWriteRelations{vouchers: voucherRefs, pools: poolRefs}, nil
 }
 

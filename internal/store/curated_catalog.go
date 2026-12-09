@@ -26,13 +26,14 @@ type (
 		UpdatedAt      time.Time `db:"updated_at" json:"updatedAt"`
 	}
 	CuratedCatalogWrite struct {
-		Name         string   `json:"name"`
-		Description  string   `json:"description"`
-		ImageURL     *string  `json:"imageUrl"`
-		LocationName string   `json:"locationName"`
-		GeoLat       *float64 `json:"geoLat"`
-		GeoLng       *float64 `json:"geoLng"`
-		Tags         []string `json:"tags"`
+		Name               string   `json:"name"`
+		Description        string   `json:"description"`
+		ImageURL           *string  `json:"imageUrl"`
+		LocationName       string   `json:"locationName"`
+		GeoLat             *float64 `json:"geoLat"`
+		GeoLng             *float64 `json:"geoLng"`
+		Tags               []string `json:"tags"`
+		ListingEditVersion string   `json:"listingEditVersion,omitempty"`
 	}
 	CuratedCatalogMember struct {
 		ID       uint64  `db:"id" json:"id"`
@@ -52,6 +53,7 @@ type (
 		DeleteCuratedCatalog(context.Context, pgx.Tx, uint64) error
 		LockCuratedCatalog(context.Context, pgx.Tx, uint64) (uint64, error)
 		GetCuratedCatalog(context.Context, pgx.Tx, uint64) (CuratedCatalog, error)
+		GetPublicCuratedCatalog(context.Context, pgx.Tx, uint64) (CuratedCatalog, error)
 		ListCuratedCatalogs(context.Context, pgx.Tx, uint64, CatalogFilter, *CatalogLocation, CuratedCatalogCursor, uint64) ([]CuratedCatalog, error)
 		ListCuratedCatalogTagFacets(context.Context, pgx.Tx, uint64, CatalogFilter, *CatalogLocation) ([]TagFacet, error)
 		ReplaceCuratedCatalogTags(context.Context, pgx.Tx, uint64, []string) error
@@ -81,7 +83,13 @@ func (pg *Pg) LockCuratedCatalog(ctx context.Context, tx pgx.Tx, id uint64) (uin
 }
 func (pg *Pg) GetCuratedCatalog(ctx context.Context, tx pgx.Tx, id uint64) (CuratedCatalog, error) {
 	var row CuratedCatalog
-	err := pgxscan.Get(ctx, tx, &row, pg.queries.GetCuratedCatalog, id)
+	err := pgxscan.Get(ctx, tx, &row, pg.queries.GetCuratedCatalog, id, true)
+	return row, err
+}
+
+func (pg *Pg) GetPublicCuratedCatalog(ctx context.Context, tx pgx.Tx, id uint64) (CuratedCatalog, error) {
+	var row CuratedCatalog
+	err := pgxscan.Get(ctx, tx, &row, pg.queries.GetCuratedCatalog, id, false)
 	return row, err
 }
 

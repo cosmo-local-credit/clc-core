@@ -138,7 +138,7 @@ func (a *API) poolsByAddressHandler(c *echo.Context) error {
 	if err != nil {
 		return handlePostgresError(c, err)
 	}
-	if !pool.Active {
+	if !pool.PubliclyListed() {
 		return poolProfileNotFoundError(c)
 	}
 

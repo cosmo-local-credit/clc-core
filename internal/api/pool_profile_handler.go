@@ -29,7 +29,11 @@ func (a *API) updatePoolProfileHandler(c *echo.Context) error {
 
 	_, callerAddress, callerRole := getUserClaims(c)
 	ctx := c.Request().Context()
-	tx, err := a.store.Pool().Begin(ctx)
+	identity, err := a.poolProfileListingIdentity(c, address, req.GeoLat, req.GeoLng)
+	if err != nil {
+		return listingReadError(c, err)
+	}
+	tx, err := a.beginListingWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -43,11 +47,16 @@ func (a *API) updatePoolProfileHandler(c *echo.Context) error {
 		return handlePostgresError(c, err)
 	}
 	if !a.callerMayManageRecord(ctx, tx, callerAddress, callerRole, pool.OwnerAddress) {
-		return handleForbiddenError(c,
-			"only the pool owner or an administrator may change this pool's details")
+		allowed, err := a.mayManageRegionalLocation(c, tx, store.ListingPool, address, req.GeoLat, req.GeoLng, true)
+		if err != nil {
+			return regionalResourceError(c, err)
+		}
+		if !allowed {
+			return handleForbiddenError(c, "only the pool owner or an authorized administrator may change its details")
+		}
 	}
 
-	saved, handled, err := a.savePoolProfile(c, ctx, tx, address, req)
+	saved, editVersion, handled, err := a.savePoolProfile(c, ctx, tx, address, req, identity)
 	if handled || err != nil {
 		return err
 	}
@@ -55,7 +64,7 @@ func (a *API) updatePoolProfileHandler(c *echo.Context) error {
 		return err
 	}
 
-	return respondPoolProfile(c, saved)
+	return respondPoolProfile(c, saved, editVersion)
 }
 
 // bindPoolProfileRequest keeps the owner and admin routes on one wire contract.
@@ -83,22 +92,16 @@ func (a *API) bindPoolProfileRequest(c *echo.Context) (apiresp.UpdatePoolProfile
 	return req, false, nil
 }
 
-// savePoolProfile applies the profile and tag set atomically, then reads the
-// effective catalog row back so the client can seed its detail query directly.
-func (a *API) savePoolProfile(
+// applyPoolProfile performs the normal profile validation and writes. A
+// caller deciding whether to stage an edit runs this in a savepoint.
+func (a *API) applyPoolProfile(
 	c *echo.Context,
 	ctx context.Context,
 	tx pgx.Tx,
-	address string,
+	current store.Pool,
 	req apiresp.UpdatePoolProfileRequest,
 ) (store.Pool, bool, error) {
-	current, err := a.store.GetPoolByAddress(ctx, tx, address)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return store.Pool{}, true, poolProfileNotFoundError(c)
-		}
-		return store.Pool{}, true, handlePostgresError(c, err)
-	}
+	address := current.Address
 	if current.QuoterType != nil && *current.QuoterType == "oracle" {
 		if req.UnitOfAccount != nil && (current.UnitOfAccount == nil || !strings.EqualFold(
 			strings.Join(strings.Fields(*req.UnitOfAccount), " "), *current.UnitOfAccount,
@@ -180,12 +183,16 @@ func (a *API) savePoolProfile(
 	return pool, false, nil
 }
 
-func respondPoolProfile(c *echo.Context, pool store.Pool) error {
-	c.Response().Header().Set("Cache-Control", "no-store")
+func respondPoolProfile(c *echo.Context, pool store.Pool, editVersion string) error {
+	setPrivateNoStore(c)
+	result := map[string]any{"pool": pool}
+	description := "Pool profile updated"
+	if editVersion != "" {
+		result["submittedEditVersion"] = editVersion
+		description = "Pool listing changes submitted for review"
+	}
 	return c.JSON(http.StatusOK, apiresp.OKResponse{
-		Ok:          true,
-		Description: "Pool profile updated",
-		Result:      map[string]any{"pool": pool},
+		Ok: true, Description: description, Result: result,
 	})
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/cosmo-local-credit/clc-core/internal/store"
 	apiresp "github.com/cosmo-local-credit/clc-core/pkg/api"
 	"github.com/jackc/pgx/v5"
 	"github.com/labstack/echo/v5"
@@ -35,20 +36,38 @@ func (a *API) voucherInfoHandler(c *echo.Context) error {
 		}
 		return handlePostgresError(c, err)
 	}
-	if !voucher.Active {
+	if !voucher.Active || !voucher.ListingStatus.Public() {
 		_, callerAddress, callerRole := getUserClaims(c)
 		if !a.callerMayManageRecord(ctx, tx, callerAddress, callerRole, voucher.OwnerAddress) {
-			return voucherProfileNotFoundError(c)
+			ok, err := a.mayManageRegionalLocation(c, tx, store.ListingVoucher, address, nil, nil, false)
+			if err != nil {
+				return regionalResourceError(c, err)
+			}
+			if !ok {
+				return voucherProfileNotFoundError(c)
+			}
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return handlePostgresError(c, err)
 	}
 
+	result := map[string]any{"voucher": voucher.MarketVoucherDetail, "listingStatus": voucher.ListingStatus}
+	_, _, role := getUserClaims(c)
+	if a.chainID > 0 && voucher.ChainID == a.chainID && hasActiveVoucherHolderSession(c) &&
+		(store.IsAdministrativeRole(role) || store.IsRegionalAdminRole(role)) {
+		// This hint is independent of access to the info response. Do the
+		// live ownership check after releasing the metadata transaction.
+		_, err := a.authorizeVoucherHolders(ctx, voucher.Address, regionActor(c), role)
+		if err != nil && !errors.Is(err, errVoucherHolderAccessDenied) {
+			a.logg.WarnContext(ctx, "voucher holder capability unavailable", "voucher", voucher.Address, "err", err)
+		}
+		result["canViewHolders"] = err == nil
+	}
 	setPrivateNoStore(c)
 	return c.JSON(http.StatusOK, apiresp.OKResponse{
 		Ok: true, Description: "Voucher information",
-		Result: map[string]any{"voucher": voucher.MarketVoucherDetail},
+		Result: result,
 	})
 }
 
@@ -73,12 +92,44 @@ func (a *API) poolInfoHandler(c *echo.Context) error {
 		}
 		return handlePostgresError(c, err)
 	}
-	if !pool.Active {
+	if !pool.PubliclyListed() {
 		_, callerAddress, callerRole := getUserClaims(c)
-		if !a.callerMayManageRecord(ctx, tx, callerAddress, callerRole, pool.OwnerAddress) {
-			return poolProfileNotFoundError(c)
+		inScope, err := a.mayManageRegionalLocation(c, tx, store.ListingPool, address, nil, nil, false)
+		if err != nil {
+			return regionalResourceError(c, err)
+		}
+		if !inScope && !a.callerMayManageRecord(ctx, tx, callerAddress, callerRole, pool.OwnerAddress) {
+			if pool.ListingStatus.Public() {
+				return poolProfileNotFoundError(c)
+			}
+			actor := regionActor(c)
+			role, err := a.store.ListingActorRole(ctx, tx, actor, false)
+			if err != nil {
+				return listingReadError(c, err)
+			}
+			review, err := a.store.CurrentPoolListingReview(ctx, tx, pool.ID)
+			if err != nil {
+				return listingReadError(c, err)
+			}
+			canReview, err := a.store.CanReviewListing(ctx, tx, actor, role, review)
+			if err != nil {
+				return err
+			}
+			if !canReview {
+				return poolProfileNotFoundError(c)
+			}
+			pool.Email, pool.Phone, pool.Website = nil, nil, nil
 		}
 	}
+	version, err := a.visiblePoolEditVersion(c, tx, pool)
+	if err != nil {
+		return listingReadError(c, err)
+	}
+	result := map[string]any{"pool": pool}
+	if version != "" {
+		result["listingEditVersion"] = version
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return handlePostgresError(c, err)
 	}
@@ -86,7 +137,7 @@ func (a *API) poolInfoHandler(c *echo.Context) error {
 	setPrivateNoStore(c)
 	return c.JSON(http.StatusOK, apiresp.OKResponse{
 		Ok: true, Description: "Pool information",
-		Result: map[string]any{"pool": pool},
+		Result: result,
 	})
 }
 

@@ -96,12 +96,21 @@ func (a *API) adminUpdateUserRoleHandler(c *echo.Context) error {
 	}
 	defer tx.Rollback(ctx)
 
+	// A regional assignment can change this role on the same row. Lock before
+	// deciding which transitions are legal so the audit and conflict response
+	// reflect the committed assignment.
+	if _, _, _, err := store.LockUserForLifecycle(ctx, tx, address); err != nil {
+		return handlePostgresError(c, err)
+	}
 	previous, err := a.store.GetUserByAddress(ctx, tx, address)
 	if err != nil {
 		return handlePostgresError(c, err)
 	}
 	if store.IsSuperadminRole(previous.Role) {
 		return c.JSON(http.StatusConflict, apiresp.ErrResponse{Ok: false, ErrCode: apiresp.ErrCodeConflict, Description: "superadmin roles cannot be changed here"})
+	}
+	if store.IsRegionalAdminRole(previous.Role) {
+		return handleConflictError(c, "remove regional assignments before changing the global role")
 	}
 	if previous.Role == req.Role {
 		return c.JSON(http.StatusOK, apiresp.OKResponse{Ok: true, Description: "User role unchanged", Result: map[string]any{"user": previous}})
@@ -552,14 +561,17 @@ func (a *API) adminUpdatePoolProfileHandler(c *echo.Context) error {
 	}
 
 	ctx := c.Request().Context()
-
-	tx, err := a.store.Pool().Begin(ctx)
+	identity, err := a.poolProfileListingIdentity(c, address, req.GeoLat, req.GeoLng)
+	if err != nil {
+		return listingReadError(c, err)
+	}
+	tx, err := a.beginListingWrite(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 
-	pool, handled, err := a.savePoolProfile(c, ctx, tx, address, req)
+	pool, editVersion, handled, err := a.savePoolProfile(c, ctx, tx, address, req, identity)
 	if handled || err != nil {
 		return err
 	}
@@ -568,7 +580,7 @@ func (a *API) adminUpdatePoolProfileHandler(c *echo.Context) error {
 		return err
 	}
 
-	return respondPoolProfile(c, pool)
+	return respondPoolProfile(c, pool, editVersion)
 }
 
 // adminUpdateVoucherProfileHandler lets an administrator correct a voucher's
@@ -603,8 +615,11 @@ func (a *API) adminUpdateVoucherProfileHandler(c *echo.Context) error {
 		return err
 	}
 
+	if err := a.prepareVoucherListingTrust(c, address, req.GeoLat, req.GeoLng); err != nil {
+		return regionalResourceError(c, err)
+	}
 	ctx := c.Request().Context()
-	tx, err := a.store.Pool().Begin(ctx)
+	tx, err := a.beginListingWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -618,25 +633,5 @@ func (a *API) adminUpdateVoucherProfileHandler(c *echo.Context) error {
 		return handlePostgresError(c, err)
 	}
 
-	// The complete detail row is what the authenticated console caches, so the
-	// response can be written straight into that private cache.
-	voucher, handled, err := a.saveVoucherProfile(c, ctx, tx, address, req)
-	if handled || err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-
-	if req.DisplaySymbol != nil {
-		a.marketMapCache.clear()
-	}
-
-	return c.JSON(http.StatusOK, apiresp.OKResponse{
-		Ok:          true,
-		Description: "Voucher profile updated",
-		Result: map[string]any{
-			"voucher": voucher,
-		},
-	})
+	return a.saveRegionalVoucherProfile(c, tx, address, req)
 }

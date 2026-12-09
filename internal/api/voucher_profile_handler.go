@@ -36,8 +36,11 @@ func (a *API) updateVoucherProfileHandler(c *echo.Context) error {
 	}
 
 	_, callerAddress, callerRole := getUserClaims(c)
+	if err := a.prepareVoucherListingTrust(c, address, req.GeoLat, req.GeoLng); err != nil {
+		return regionalResourceError(c, err)
+	}
 	ctx := c.Request().Context()
-	tx, err := a.store.Pool().Begin(ctx)
+	tx, err := a.beginListingWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -54,28 +57,17 @@ func (a *API) updateVoucherProfileHandler(c *echo.Context) error {
 		return handleConflictError(c, "voucher is retired and its details cannot be changed")
 	}
 	if !a.callerMayManageRecord(ctx, tx, callerAddress, callerRole, voucher.OwnerAddress) {
-		return handleForbiddenError(c, "only the voucher owner or an administrator may change this voucher's details")
+		ok, err := a.mayManageRegionalLocation(c, tx, store.ListingVoucher, address, req.GeoLat, req.GeoLng, true)
+		if err != nil {
+			return regionalResourceError(c, err)
+		}
+		if !ok {
+			return handleForbiddenError(c, "only the voucher owner or an authorized administrator may change this voucher's details")
+		}
 	}
 
-	saved, handled, err := a.saveVoucherProfile(c, ctx, tx, address, req)
-	if handled || err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-	if req.DisplaySymbol != nil {
-		a.marketMapCache.clear()
-	}
+	return a.saveRegionalVoucherProfile(c, tx, address, req)
 
-	c.Response().Header().Set("Cache-Control", "no-store")
-	return c.JSON(http.StatusOK, apiresp.OKResponse{
-		Ok:          true,
-		Description: "Voucher profile updated",
-		Result: map[string]any{
-			"voucher": saved,
-		},
-	})
 }
 
 // bindVoucherProfileRequest decodes and validates a profile write. `handled`
@@ -197,14 +189,14 @@ func (a *API) saveVoucherProfile(
 		return store.MarketVoucherDetail{}, true, handlePostgresError(c, err)
 	}
 
-	voucher, err := a.store.GetMarketVoucherByAddress(ctx, tx, address)
+	voucher, err := a.store.GetAdminVoucherByAddress(ctx, tx, address)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return store.MarketVoucherDetail{}, true, voucherProfileNotFoundError(c)
 		}
 		return store.MarketVoucherDetail{}, true, handlePostgresError(c, err)
 	}
-	return voucher, false, nil
+	return voucher.MarketVoucherDetail, false, nil
 }
 
 func voucherProfileNotFoundError(c *echo.Context) error {
@@ -213,4 +205,33 @@ func voucherProfileNotFoundError(c *echo.Context) error {
 		ErrCode:     apiresp.ErrCodeNotFound,
 		Description: "voucher not found",
 	})
+}
+
+func (a *API) saveRegionalVoucherProfile(c *echo.Context, tx pgx.Tx, address string, payload apiresp.UpdateVoucherProfileRequest) error {
+	ctx := c.Request().Context()
+	resource, err := a.store.RegionalResource(ctx, tx, store.ListingVoucher, address, a.chainID, false)
+	if err != nil {
+		return regionalResourceError(c, err)
+	}
+	version, handled, err := a.saveRegionalEdit(c, tx, resource, regionalEditPayload{Voucher: &payload}, payload.ListingEditVersion)
+	if handled {
+		return err
+	}
+	if err != nil {
+		return regionalResourceError(c, err)
+	}
+	voucher, err := a.store.GetAdminVoucherByAddress(ctx, tx, address)
+	if err != nil {
+		return regionalResourceError(c, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	a.marketMapCache.clear()
+	setPrivateNoStore(c)
+	result := map[string]any{"voucher": voucher.MarketVoucherDetail, "listingStatus": resource.Status}
+	if version != "" {
+		result["submittedEditVersion"] = version
+	}
+	return listingResult(c, result)
 }

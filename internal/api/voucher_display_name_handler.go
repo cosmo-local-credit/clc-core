@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/cosmo-local-credit/clc-core/internal/store"
 	apiresp "github.com/cosmo-local-credit/clc-core/pkg/api"
 	"github.com/jackc/pgx/v5"
 	"github.com/labstack/echo/v5"
@@ -37,7 +38,7 @@ func (a *API) updateVoucherDisplayNameHandler(c *echo.Context) error {
 
 	_, callerAddress, callerRole := getUserClaims(c)
 	ctx := c.Request().Context()
-	tx, err := a.store.Pool().Begin(ctx)
+	tx, err := a.beginListingWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -56,41 +57,40 @@ func (a *API) updateVoucherDisplayNameHandler(c *echo.Context) error {
 	if !voucher.Active {
 		return handleConflictError(c, "voucher is retired and its display name cannot be changed")
 	}
+	resource, err := a.store.RegionalResource(ctx, tx, store.ListingVoucher, address, a.chainID, false)
+	if err != nil {
+		return regionalResourceError(c, err)
+	}
 	if !a.callerMayManageRecord(ctx, tx, callerAddress, callerRole, voucher.OwnerAddress) {
-		return handleForbiddenError(c, "only the voucher owner or an administrator may change this voucher's display name")
+		allowed, err := a.mayManageRegionalLocation(c, tx, store.ListingVoucher, address, resource.Lat, resource.Lng, true)
+		if err != nil {
+			return regionalResourceError(c, err)
+		}
+		if !allowed {
+			return handleForbiddenError(c, "only the voucher owner or an authorized administrator may change its name")
+		}
 	}
-
-	// Excluding this voucher's own address lets the owner re-save the label they
-	// already hold, and lets them reset it to the contract name their own deploy
-	// row carries.
-	taken, err := a.store.VoucherDisplayNameTaken(ctx, tx, req.DisplayName, &address)
+	version, handled, err := a.saveRegionalEdit(c, tx, resource, regionalEditPayload{VoucherName: &req.DisplayName}, req.ListingEditVersion)
+	if handled {
+		return err
+	}
 	if err != nil {
-		return handlePostgresError(c, err)
+		return regionalResourceError(c, err)
 	}
-	if taken {
-		return handleConflictError(c, "a voucher with this name already exists")
-	}
-
-	if err := a.store.UpdateVoucherDisplayName(ctx, tx, voucher.ID, req.DisplayName); err != nil {
-		return handlePostgresError(c, err)
-	}
-
-	// Read the public detail row in the same transaction so the response can seed
-	// the caller's cache without a follow-up read that might be answered stale.
-	saved, err := a.store.GetMarketVoucherByAddress(ctx, tx, address)
+	saved, err := a.store.GetAdminVoucherByAddress(ctx, tx, address)
 	if err != nil {
-		return handlePostgresError(c, err)
+		return regionalResourceError(c, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 
-	c.Response().Header().Set("Cache-Control", "no-store")
-	return c.JSON(http.StatusOK, apiresp.OKResponse{
-		Ok:          true,
-		Description: "Voucher display name updated",
-		Result: map[string]any{
-			"voucher": saved,
-		},
-	})
+	a.marketMapCache.clear()
+	setPrivateNoStore(c)
+	saved.Email, saved.Phone, saved.Website = nil, nil, nil
+	result := map[string]any{"voucher": saved.MarketVoucherDetail, "listingStatus": resource.Status}
+	if version != "" {
+		result["submittedEditVersion"] = version
+	}
+	return listingResult(c, result)
 }

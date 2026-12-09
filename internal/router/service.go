@@ -130,11 +130,13 @@ type (
 		logg     *slog.Logger
 		chainID  *big.Int
 
-		snap    atomic.Pointer[Snapshot]
-		version atomic.Uint64
-		fees    *FeeBook
-		stateMu sync.Mutex
-		state   *State // guarded by stateMu
+		snap                      atomic.Pointer[Snapshot]
+		version                   atomic.Uint64
+		fees                      *FeeBook
+		reloadMu                  sync.Mutex
+		listingVisibilityRevision int64
+		stateMu                   sync.Mutex
+		state                     *State // guarded by stateMu
 		// unread holds the edges last asked for a balance read because they
 		// appeared without one; guarded by stateMu.
 		unread map[[2]common.Address]bool
@@ -411,6 +413,27 @@ func (s *Service) requestUnreadBalances(snap *Snapshot) {
 }
 
 func (s *Service) reload(ctx context.Context) error {
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
+	return s.reloadState(ctx)
+}
+
+// RefreshListingVisibility reloads the local graph once per committed change,
+// before reachability, route, or quote results can use an old listing status.
+func (s *Service) RefreshListingVisibility(ctx context.Context, revision int64) error {
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
+	if revision <= s.listingVisibilityRevision {
+		return nil
+	}
+	if err := s.reloadState(ctx); err != nil {
+		return err
+	}
+	s.listingVisibilityRevision = revision
+	return nil
+}
+
+func (s *Service) reloadState(ctx context.Context) error {
 	rows, err := s.store.LoadRouterState(ctx, s.cfg.ChainID)
 	if err != nil {
 		return err

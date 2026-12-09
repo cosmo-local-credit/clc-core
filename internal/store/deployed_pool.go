@@ -10,21 +10,22 @@ import (
 
 type (
 	DeployedPool struct {
-		ID                           uint64  `db:"id"                              json:"id"`
-		OTXID                        uint64  `db:"otx_id"                          json:"otxId"`
-		PlatformContractID           uint64  `db:"platform_contract_id"            json:"platformContractId"`
-		Status                       string  `db:"status"                          json:"status"`
-		Address                      *string `db:"address"                         json:"address"`
-		Name                         string  `db:"name"                            json:"name"`
-		Symbol                       string  `db:"symbol"                          json:"symbol"`
-		Decimals                     uint8   `db:"decimals"                        json:"decimals"`
-		TokenRegistryAddress         string  `db:"token_registry_address"          json:"tokenRegistryAddress"`
-		LimiterAddress               string  `db:"limiter_address"                 json:"limiterAddress"`
-		FeePolicyAddress             string  `db:"fee_policy_address"              json:"feePolicyAddress"`
-		QuoterAddress                string  `db:"quoter_address"                  json:"quoterAddress"`
-		QuoterType                   *string `db:"quoter_type"                     json:"quoterType"`
-		ProtocolFeeControllerAddress string  `db:"protocol_fee_controller_address" json:"protocolFeeControllerAddress"`
-		FeesDecoupled                bool    `db:"fees_decoupled"                  json:"feesDecoupled"`
+		ListingStatus                *ListingStatus `db:"listing_status" json:"listingStatus,omitempty"`
+		ID                           uint64         `db:"id"                              json:"id"`
+		OTXID                        uint64         `db:"otx_id"                          json:"otxId"`
+		PlatformContractID           uint64         `db:"platform_contract_id"            json:"platformContractId"`
+		Status                       string         `db:"status"                          json:"status"`
+		Address                      *string        `db:"address"                         json:"address"`
+		Name                         string         `db:"name"                            json:"name"`
+		Symbol                       string         `db:"symbol"                          json:"symbol"`
+		Decimals                     uint8          `db:"decimals"                        json:"decimals"`
+		TokenRegistryAddress         string         `db:"token_registry_address"          json:"tokenRegistryAddress"`
+		LimiterAddress               string         `db:"limiter_address"                 json:"limiterAddress"`
+		FeePolicyAddress             string         `db:"fee_policy_address"              json:"feePolicyAddress"`
+		QuoterAddress                string         `db:"quoter_address"                  json:"quoterAddress"`
+		QuoterType                   *string        `db:"quoter_type"                     json:"quoterType"`
+		ProtocolFeeControllerAddress string         `db:"protocol_fee_controller_address" json:"protocolFeeControllerAddress"`
+		FeesDecoupled                bool           `db:"fees_decoupled"                  json:"feesDecoupled"`
 		// What the pool's FeePolicy was initialized with, in PPM, and the
 		// account SwapPool was initialized to pay collected fees to. Both are
 		// copied into the catalog on promotion; without them pools.fee_ppm and
@@ -119,7 +120,8 @@ func (pg *Pg) UpsertPoolFromDeploy(ctx context.Context, tx pgx.Tx, deployedPoolI
 		return poolID, err
 	}
 
-	return poolID, nil
+	_, err := tx.Exec(ctx, pg.queries.AttachDeployedPoolListing, deployedPoolID, poolID)
+	return poolID, err
 }
 
 func (pg *Pg) GetDeployedPoolByAddress(ctx context.Context, tx pgx.Tx, address string) (DeployedPool, error) {

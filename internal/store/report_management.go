@@ -27,7 +27,7 @@ const (
 	// The column list is the feed's own plus status, which every management summary
 	// needs. The outer ORDER BY is unconditional: a backward page scans ascending
 	// and is restored to newest-first here.
-	managedReportPageProjection = "\nSELECT " + reportSummaryColumns + ",\n    r.status" +
+	managedReportPageProjection = "\nSELECT " + reportSummaryBaseColumns + reportVoucherSummary + reportVoucherSummaryEnd + reportPoolSummary + ",\n    r.status" +
 		"\nFROM page" +
 		"\nINNER JOIN reports r ON r.id = page.id" +
 		"\nORDER BY r.updated_at DESC, r.id DESC;"

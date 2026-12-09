@@ -71,7 +71,7 @@ type (
 // GetReviewVoucher reads or locks the voucher in the caller's transaction.
 // Authorization and mutation share this lock.
 func GetReviewVoucher(ctx context.Context, tx pgx.Tx, address string, lock bool) (ReviewVoucher, error) {
-	query := `SELECT id, chain_id, address, owner_address FROM vouchers WHERE lower(address) = lower($1)`
+	query := `SELECT id, chain_id, address, owner_address FROM vouchers WHERE lower(address) = lower($1) AND listing_status = 'approved'`
 	if lock {
 		query += ` FOR UPDATE`
 	}
@@ -83,7 +83,7 @@ func GetReviewVoucher(ctx context.Context, tx pgx.Tx, address string, lock bool)
 // GetReviewPool reads or locks the pool in the caller's transaction. Reviews
 // intentionally accept retired pools, matching voucher review behavior.
 func GetReviewPool(ctx context.Context, tx pgx.Tx, address string, lock bool) (ReviewPool, error) {
-	query := `SELECT id, chain_id, address, owner_address FROM pools WHERE lower(address) = lower($1)`
+	query := `SELECT id, chain_id, address, owner_address FROM pools WHERE lower(address) = lower($1) AND listing_status = 'approved'`
 	if lock {
 		query += ` FOR UPDATE`
 	}

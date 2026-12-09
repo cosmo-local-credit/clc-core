@@ -31,7 +31,7 @@ import (
 // static list-reports statements, so a filtered and an unfiltered page return
 // the same fields.
 const (
-	reportSummaryColumns = `r.id, r.title, r.description,
+	reportSummaryBaseColumns = `r.id, r.title, r.description,
     CASE WHEN left(r.image_url, 8) ~* '^https?://' THEN r.image_url END AS image_url,
     r.geo_lat, r.geo_lng, r.period_from, r.period_to, r.marker_icon, r.marker_color, r.author_address,
     r.created_at, r.updated_at,
@@ -39,27 +39,32 @@ const (
         SELECT array_agg(rt.tag_value ORDER BY rt.tag_value)
         FROM report_tags rt
         WHERE rt.report_id = r.id
-    ), ARRAY[]::TEXT[]) AS tags,
+    ), ARRAY[]::TEXT[]) AS tags`
+
+	reportVoucherSummary = `,
 	COALESCE((
 	    SELECT jsonb_agg(jsonb_build_object(
 	        'id', v.id, 'chainId', v.chain_id, 'address', v.address,
 	        'name', COALESCE(v.display_name, v.name), 'symbol', v.symbol, 'displaySymbol', v.display_symbol
 	    ) ORDER BY v.id)
         FROM report_vouchers rv
-        INNER JOIN vouchers v ON v.id = rv.voucher_id
+        INNER JOIN vouchers v ON v.id = rv.voucher_id`
+	reportVoucherSummaryEnd = `
         WHERE rv.report_id = r.id
-    ), '[]'::JSONB) AS vouchers,
+    ), '[]'::JSONB) AS vouchers`
+	reportPoolSummary = `,
     COALESCE((
         SELECT jsonb_agg(jsonb_build_object(
             'id', p.id, 'chainId', p.chain_id, 'address', p.address,
             'name', COALESCE(p.display_name, p.name), 'symbol', p.symbol
         ) ORDER BY p.id)
         FROM report_pools rp
-        INNER JOIN pools p ON p.id = rp.pool_id
+        INNER JOIN pools p ON p.id = rp.pool_id AND p.listing_status = 'approved'
         WHERE rp.report_id = r.id
     ), '[]'::JSONB) AS pools`
 
-	reportProjection = "\nSELECT " + reportSummaryColumns + "\nFROM reports r"
+	reportSummaryColumns = reportSummaryBaseColumns + reportVoucherSummary + " AND v.listing_status = 'approved'" + reportVoucherSummaryEnd + reportPoolSummary
+	reportProjection     = "\nSELECT " + reportSummaryColumns + "\nFROM reports r"
 )
 
 // reportSearchPredicate matches the term against title and description.
@@ -142,7 +147,7 @@ func reportPoolPredicate(args *sqlArgs, filter CatalogFilter) string {
             UNION
             SELECT pt.pool_id
             FROM report_vouchers rv
-            INNER JOIN vouchers v ON v.id = rv.voucher_id AND v.active
+            INNER JOIN vouchers v ON v.id = rv.voucher_id AND v.active AND v.listing_status = 'approved'
             INNER JOIN pool_tokens pt ON pt.voucher_id = v.id AND pt.is_allowed
             WHERE rv.report_id = r.id)`
 	if filter.PoolMatch == TagMatchAll {
@@ -198,7 +203,7 @@ func reportCreditablePoolPredicate(args *sqlArgs, filter CatalogFilter) string {
             FROM report_vouchers credit_rv
             INNER JOIN vouchers credit_v
                 ON credit_v.id = credit_rv.voucher_id
-                AND credit_v.active
+                AND credit_v.active AND credit_v.listing_status = 'approved'
             INNER JOIN pool_tokens credit_pt
                 ON credit_pt.voucher_id = credit_v.id
                 AND credit_pt.is_allowed
@@ -216,6 +221,7 @@ func reportHeldVoucherPredicate(args *sqlArgs, filter CatalogFilter) string {
 	return ` OR EXISTS (
             SELECT 1
             FROM report_vouchers held_rv
+            INNER JOIN vouchers held_v ON held_v.id = held_rv.voucher_id AND held_v.listing_status = 'approved'
             WHERE held_rv.report_id = r.id
                 AND held_rv.voucher_id = ANY(` + args.bind(voucherIDsParam(filter.CreditVoucherIDs)) + `::BIGINT[])
         )`
@@ -269,7 +275,7 @@ func composeNearestReportPage(
 	candidates := `WITH candidates AS MATERIALIZED (
     SELECT r.id, r.updated_at, ` + distance + ` AS distance_meters
     FROM reports r` + whereClause(
-		"r.status = 'APPROVED' AND NOT account_retiring(r.author_address)",
+		"r.status = 'APPROVED' AND r.listing_status = 'approved' AND NOT r.regional_retired AND NOT account_retiring(r.author_address)",
 		"r.geo_lat BETWEEN -90 AND 90 AND r.geo_lng BETWEEN -180 AND 180",
 		catalogBoundsPredicate(args, filter.Bounds, "r.geo_lat", "r.geo_lng"),
 		ownerPredicate(args, "r.author_address", filter),
@@ -320,7 +326,7 @@ func composeReportPage(
 	if filter.Term == "" {
 		body := reportProjection +
 			whereClause(
-				"r.status = 'APPROVED' AND NOT account_retiring(r.author_address)",
+				"r.status = 'APPROVED' AND r.listing_status = 'approved' AND NOT r.regional_retired AND NOT account_retiring(r.author_address)",
 				catalogBoundsPredicate(args, filter.Bounds, "r.geo_lat", "r.geo_lng"),
 				nearbyPredicate(args, filter.Nearby, "r.geo_lat", "r.geo_lng"),
 				ownerPredicate(args, "r.author_address", filter),
@@ -342,7 +348,7 @@ func composeReportPage(
 		"    SELECT r.id, r.updated_at\n" +
 		"    FROM reports r" +
 		whereClause(
-			"r.status = 'APPROVED' AND NOT account_retiring(r.author_address)",
+			"r.status = 'APPROVED' AND r.listing_status = 'approved' AND NOT r.regional_retired AND NOT account_retiring(r.author_address)",
 			catalogBoundsPredicate(args, filter.Bounds, "r.geo_lat", "r.geo_lng"),
 			nearbyPredicate(args, filter.Nearby, "r.geo_lat", "r.geo_lng"),
 			ownerPredicate(args, "r.author_address", filter),
@@ -395,7 +401,7 @@ func composeReportTagCounts(filter CatalogFilter) composed {
     SELECT r.id
     FROM reports r` +
 		whereClause(
-			"r.status = 'APPROVED' AND NOT account_retiring(r.author_address)",
+			"r.status = 'APPROVED' AND r.listing_status = 'approved' AND NOT r.regional_retired AND NOT account_retiring(r.author_address)",
 			catalogBoundsPredicate(args, filter.Bounds, "r.geo_lat", "r.geo_lng"),
 			nearbyPredicate(args, filter.Nearby, "r.geo_lat", "r.geo_lng"),
 			reportPostedAfterPredicate(args, filter),
@@ -425,7 +431,7 @@ func composeReportVoucherCounts(filter CatalogFilter) composed {
     SELECT r.id
     FROM reports r` +
 		whereClause(
-			"r.status = 'APPROVED' AND NOT account_retiring(r.author_address)",
+			"r.status = 'APPROVED' AND r.listing_status = 'approved' AND NOT r.regional_retired AND NOT account_retiring(r.author_address)",
 			catalogBoundsPredicate(args, filter.Bounds, "r.geo_lat", "r.geo_lng"),
 			nearbyPredicate(args, filter.Nearby, "r.geo_lat", "r.geo_lng"),
 			ownerPredicate(args, "r.author_address", filter),
@@ -441,7 +447,7 @@ SELECT v.id, v.chain_id, v.address, COALESCE(v.display_name, v.name) AS name, v.
     COUNT(*) AS match_count
 FROM candidates c
 INNER JOIN report_vouchers rv ON rv.report_id = c.id
-INNER JOIN vouchers v ON v.id = rv.voucher_id
+INNER JOIN vouchers v ON v.id = rv.voucher_id AND v.listing_status = 'approved'
 GROUP BY v.id, v.display_name, v.chain_id, v.address, v.name, v.symbol, v.display_symbol
 ORDER BY lower(COALESCE(v.display_name, v.name)), v.id;`
 
@@ -454,7 +460,7 @@ func composeReportPoolCounts(filter CatalogFilter) composed {
     SELECT r.id
     FROM reports r` +
 		whereClause(
-			"r.status = 'APPROVED' AND NOT account_retiring(r.author_address)",
+			"r.status = 'APPROVED' AND r.listing_status = 'approved' AND NOT r.regional_retired AND NOT account_retiring(r.author_address)",
 			catalogBoundsPredicate(args, filter.Bounds, "r.geo_lat", "r.geo_lng"),
 			nearbyPredicate(args, filter.Nearby, "r.geo_lat", "r.geo_lng"),
 			reportPostedAfterPredicate(args, filter),
@@ -472,13 +478,13 @@ func composeReportPoolCounts(filter CatalogFilter) composed {
     SELECT c.id AS report_id, pt.pool_id
     FROM candidates c
     INNER JOIN report_vouchers rv ON rv.report_id = c.id
-    INNER JOIN vouchers v ON v.id = rv.voucher_id AND v.active
+    INNER JOIN vouchers v ON v.id = rv.voucher_id AND v.active AND v.listing_status = 'approved'
     INNER JOIN pool_tokens pt ON pt.voucher_id = v.id AND pt.is_allowed
 )
 SELECT p.id, p.chain_id, p.address, COALESCE(p.display_name, p.name) AS name, p.symbol,
     COUNT(DISTINCT relationships.report_id) AS match_count
 FROM relationships
-INNER JOIN pools p ON p.id = relationships.pool_id
+INNER JOIN pools p ON p.id = relationships.pool_id AND p.listing_status = 'approved'
 GROUP BY p.id, p.display_name, p.chain_id, p.address, p.name, p.symbol
 ORDER BY lower(COALESCE(p.display_name, p.name)), p.id;`
 	return composed{sql: sql, args: args.values}

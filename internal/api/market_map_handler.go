@@ -271,6 +271,13 @@ func serveMarketMap[T any](
 	read func(context.Context, pgx.Tx, store.CatalogFilter) (T, error),
 	body func(T) map[string]any,
 ) error {
+	// The revision committed with visibility changes isolates every API
+	// instance and also stops an old in-flight fill from becoming current.
+	revision, err := a.store.PoolListingVisibilityRevision(c.Request().Context())
+	if err != nil {
+		return handlePostgresError(c, err)
+	}
+	key += ":" + strconv.FormatInt(revision, 10)
 	if cached, ok := a.marketMapCache.get(key); ok {
 		if result, ok := cached.(T); ok {
 			return respondMarketMap(c, body(result))
@@ -451,8 +458,10 @@ func respondMarketMap(c *echo.Context, result map[string]any) error {
 	header := c.Response().Header()
 	// A creditDepth answer is the caller's own reachable set: it must never
 	// be stored by a shared cache.
-	if header.Get("Cache-Control") != "private, no-store" {
-		header.Set("Cache-Control", "public, max-age=15, stale-while-revalidate=60")
+	if header.Get("Cache-Control") == "" {
+		// The in-process cache is keyed by visibility revision. A browser or
+		// shared cache must revalidate before reusing a now-retired listing.
+		header.Set("Cache-Control", "public, no-cache, must-revalidate")
 	}
 	header.Add("Vary", "Origin")
 	return c.JSON(http.StatusOK, apiresp.OKResponse{Ok: true, Description: "Market map", Result: result})

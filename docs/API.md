@@ -107,7 +107,7 @@ The token has these claims:
 |---|---|---|
 | `userId` | number | Internal user identifier. |
 | `ethereumAddress` | string | Address of the user. |
-| `role` | string | `USER`, `ADMIN` or `SUPERADMIN`. |
+| `role` | string | `USER`, `REGIONAL_ADMIN`, `ADMIN` or `SUPERADMIN`. |
 | `iat`, `exp` | number | Issue and expiry time. |
 
 The service checks the cookie first. If the cookie is missing or invalid, the service checks the `Authorization` header.
@@ -550,7 +550,7 @@ Response `200`:
 }
 ```
 
-`address` is in EIP-55 checksum form. `role` is `USER`, `ADMIN` or `SUPERADMIN`.
+`address` is in EIP-55 checksum form. `role` is `USER`, `REGIONAL_ADMIN`, `ADMIN` or `SUPERADMIN`.
 The database role is authoritative. If it differs from the cookie claim, this
 route returns the current role and refreshes the cookie. A signed cookie for a
 missing or unapproved account, or one with a wallet that no longer matches the
@@ -2789,6 +2789,70 @@ Status `200`, description `Voucher retired`. The `result` is `null`. The respons
 | 404 | `E03` | The voucher does not exist. |
 | 409 | `E16` | The voucher is already retired. The server checks this before the owner check. |
 
+### 7.16 `GET /api/v2/vouchers/:address/holders`
+
+**Access:** An active, approved user session with one of these grants:
+
+- Current on-chain voucher owner or current signer of the owning Safe.
+- Global Admin or Superadmin.
+- Regional Admin assigned to the active region of the voucher's current pin.
+  For active, approved vouchers, the saved profile location of the current
+  on-chain owner or any current signer of the owning Safe can also qualify.
+  Each qualifying point must resolve to exactly one active region.
+
+Owner-dependent grants use ownership and Safe membership verified at the same
+chain head through direct chain reads. Holders does not call the Safe
+Transaction Service. Assignments, scope and authorization are checked for each page,
+including cached balance pages. Service tokens and stale catalog ownership
+do not grant access. These read grants do not widen existing listing visibility
+or confer editing rights. Responses use `Cache-Control: private, no-store`.
+
+The protected `GET /api/v2/vouchers/:address/info` response includes a boolean
+`result.canViewHolders` for active, approved staff sessions viewing a voucher on
+the configured chain. It is a UI hint. The holder endpoint still authorizes each
+request independently. Public voucher responses omit this field.
+
+Returns positive indexed balances for the voucher on the configured chain,
+including issuer stock and balances at contract addresses. Failed transfers
+and the zero address do not count. Results are ordered by raw balance
+descending, then lowercase wallet address ascending. Indexing may lag the
+chain, and repeated balance pages can be cached briefly on the server.
+
+The optional opaque `cursor` is the previous page's `nextCursor`. It keeps
+the same indexed transfer watermark and is scoped to the voucher, chain, and
+viewer. There are up to 20 results per page and no total count.
+
+The normal success envelope has a `result` with `symbol` (the display
+ticker), `decimals`, `items`, and `nextCursor` (string or `null`). Each item has
+an `address`, exact integer-string `balanceRaw`, `holderKind` (`account`,
+`pool`, `multisig`, or `address`), nullable `displayName`, `hasPublicProfile`,
+and `canMessage`. A display name is the public name of an active approved pool
+or the name a user shares publicly, falling back to their public username.
+Unknown addresses and nonpublic pools have no identity or actions. Contacts
+and other private profile fields are never returned. `canMessage` identifies
+eligible accounts other than the caller, including eligible signers of a known
+multisig. Usual messaging consent still applies. Multisig rows may have
+`hasPublicSignerProfiles: true`; their signer identities are not included in
+the page. Pool and multisig identities are resolved in one local database read.
+
+| Status | Condition |
+|---|---|
+| 400 | Invalid address or cursor. |
+| 401 | No valid user session. |
+| 403 | The caller does not have access. |
+| 404 | The voucher is not in the configured chain's catalog. |
+| 503 | Access verification, voucher decimals, or indexed balances are temporarily unavailable. Includes `Retry-After`. |
+
+### 7.17 `GET /api/v2/vouchers/:address/holders/:safeAddress/profiles`
+
+Uses the same access rules as section 7.16 and checks afresh that the multisig
+is known on the configured chain and has a positive indexed balance of this
+voucher. The private, `no-store` response contains `result.profiles` with
+the address, public username and publicly shared avatar of each approved,
+active signer with an enabled public profile. The array is empty when none
+are public. Invalid addresses return 400. Unknown or nonholding multisigs
+return 404. Index or verification failures return 503 with `Retry-After`.
+
 ## 8. Pools
 
 A pool is a swap pool contract. The pool catalog reads are public. The pool profile write needs a user session.
@@ -4579,7 +4643,7 @@ The response is the upstream response.
 All routes in this section need a user session.
 A service token returns `403` with code `E10`.
 A missing or invalid credential returns `401` with code `E06`.
-`USER`, `ADMIN` and `SUPERADMIN` callers can use these routes.
+`USER`, `REGIONAL_ADMIN`, `ADMIN` and `SUPERADMIN` callers can use these routes.
 The user routes for posts and catalogs (`GET /api/v2/users/me/reports`, `GET /api/v2/users/me/catalogs`) are in other sections.
 
 **Cursor pagination** applies to `/me/vouchers`, `/me/tokens` and `/me/pools`.
@@ -4654,7 +4718,7 @@ Returns the profile of the caller.
 | `username` | string or `null` | Public user name. |
 | `name`, `email`, `phone`, `country` | string | Contact fields. Empty string if not set. |
 | `preferredCurrency`, `bio`, `website`, `locationName`, `geoLat`, `geoLng`, `avatarUrl` | mixed | Profile fields. Not present if not set. |
-| `role` | string | `USER`, `ADMIN` or `SUPERADMIN`. |
+| `role` | string | `USER`, `REGIONAL_ADMIN`, `ADMIN` or `SUPERADMIN`. |
 | `status` | string | `PENDING`, `APPROVED` or `REJECTED`. |
 | `maxPools`, `maxTokens`, `maxCatalogs` | number | Limits for pools, vouchers and catalogs. |
 | `maxOffers` | number | Maximum available offerings on each voucher the user owns. |
@@ -5357,6 +5421,80 @@ These routes use the same cursor pagination: `GET /api/v2/admin/users`, `GET /ap
 
 `GET /api/v2/admin/tokens`, `GET /api/v2/admin/pools` and `GET /api/v2/admin/deployments` return the full list in one response. They have no query parameters.
 
+### 15.1a Regional authority
+
+`GET /api/v2/admin/regions` returns `result.regions` and `result.reviewableKinds`,
+including when there are no saved regions. It requires an
+`ADMIN` or `SUPERADMIN` session and does not depend on a regional assignment.
+`GET /api/v2/regions/me` is a user-session route. It returns the caller's active
+assignments only, or an empty array. Region reads are private and not cacheable.
+
+`GET /api/v2/admin/regions/countries` returns country and territory names and
+ISO alpha-3 codes. `GET /api/v2/admin/regions/countries/:code` returns the selected
+preset, including its GeoJSON boundary.
+
+`POST /api/v2/admin/regions` creates a region (201).
+`PUT /api/v2/admin/regions/:id` updates it; send the current `revision`.
+Both accept `name`, `active`, and either `countryCode` or a custom `boundary`.
+Country presets always use the server's geometry. Custom boundaries must be
+valid two-dimensional WGS84 polygons or multipolygons, split at the
+antimeridian if needed. Active regions may share an edge, but cannot have
+overlapping interiors. A stale revision or overlap returns 409. A point on a
+shared edge is covered by both regions and is handled by global administrators
+for listing review and management.
+
+`PUT /api/v2/admin/regions/:id/assignments/:address` accepts
+`{"assigned": true}` or `{"assigned": false}`. It is idempotent. Assigning an
+approved, active User grants `REGIONAL_ADMIN`. A Global Admin can only be
+converted by a Superadmin with `confirmGlobalConversion: true`. Superadmin
+accounts cannot be assigned. Removing the last active assignment returns the
+account to `USER`. Deactivating a region removes its assignments.
+
+Writes return `result.region` with its identity, GeoJSON boundary, active
+state, revision, assignees and policies. The five listing kinds are `pool`,
+`voucher`, `want`, `catalog`, and `post`. Send `listingPolicies` entries as
+`automatic` or `requiresApproval` and `listingEditPolicies` entries as
+`inherit`, `automatic`, or `requiresApproval`. Omitted kinds preserve their
+saved values and default to Automatic for new regions. `poolApproval` is
+retained as an alias for the Pool creation setting. Global staff can set
+policies and review without a regional assignee.
+
+`GET /api/v2/regions/me/overlay` returns an array of `{id,name,revision,boundary}`
+for the signed-in Regional Admin. The display geometry is simplified and is
+not an authorization or location-proof input.
+
+`POST /api/v2/regions/listing-preview` accepts `geoLat`, `geoLng`, and an
+optional `kind` (default Pool). Use `resourceRef` for an existing non-Pool
+listing, `poolAddress` for an existing Pool, or `owner` for a new on-chain
+resource. Voucher and Pool deployment can send the returned
+`listingPolicyVersion`. A successful write may return `listingStatus: "pending"`
+for a new listing or `submittedEditVersion` for a private edit draft.
+Existing published data remains visible until the exact draft is approved.
+
+`GET /api/v2/listing-reviews?allKinds=true&view=queue|outcomes` provides
+paginated reviews and submitter outcomes. Use the returned `next` as
+`before`. Omitting `allKinds` keeps the legacy Pool-only feed.
+`view=count` returns the currently actionable count for the caller.
+`GET /api/v2/listing-resources/retired?after=…` returns a staff-scoped page
+of retired resource links.
+
+Use `GET /api/v2/listing-resources/:kind/:ref` for private capabilities and
+review data. The reference is a Pool/Voucher address or a Want/Catalog/Post
+ID. POST to a subpath of that resource to act.
+
+| Subpath | Body |
+| --- | --- |
+| `decision` | `version`, `status` (approved or denied), `reason` for denial, and `confirmSelfReview` when approving one's own work |
+| `resubmit` | Current `version` and `policyVersion` |
+| `discard` | Current `version` |
+| `retire` | `reason` and `acknowledgeBalances` when required |
+| `restore` | `reason` and an optional replacement Voucher `displaySymbol` |
+
+The server checks the current role, assignment and exact pin. A regional
+assignment grants no access to unrelated global-administration endpoints,
+financial actions, or chain signatures. These management reads are private
+and do not change the public detail representation based on session cookies.
+
 ### 15.2 `GET /api/v2/admin/users`
 
 **Access:** Administrative.
@@ -5369,7 +5507,7 @@ Return one page of the account directory. Rows are newest first.
 |---|---|---|---|
 | `q` | string | No | Search term. The server searches the name, username, email, phone and address of each account. It does not search country or role. See section 15.1. |
 | `status` | string | No | Filter by approval status. Values are `PENDING`, `APPROVED` and `REJECTED`. The case does not matter. |
-| `roles` | string | No | Filter by role. Send `USER`, `ADMIN`, or `SUPERADMIN` as a comma-separated value, repeat the parameter, or combine both forms. Unknown roles return `400`. Selected roles use OR semantics. |
+| `roles` | string | No | Filter by role. Send `USER`, `REGIONAL_ADMIN`, `ADMIN`, or `SUPERADMIN` as a comma-separated value, repeat the parameter, or combine both forms. Unknown roles return `400`. Selected roles use OR semantics. |
 | `perPage`, `cursor`, `next` | | No | See section 15.1. |
 
 **Response 200**
@@ -5484,7 +5622,7 @@ The response has the shape of section 4.11 and sets no cookie. The rotation is r
 
 Set the status of an account. `approve` sets `APPROVED`. `reject` sets `REJECTED` and is the Ban action; moving a `REJECTED` account back to `APPROVED` is the Unban action. A ban ends every open session of the account at once.
 
-The role hierarchy applies. An `ADMIN` acts on `USER` accounts. A `SUPERADMIN` acts on `USER` and `ADMIN` accounts. No caller acts on a `SUPERADMIN` or on their own account; those requests return `403`.
+The role hierarchy applies. An `ADMIN` acts on `USER` accounts. A `SUPERADMIN` acts on `USER`, `REGIONAL_ADMIN`, and `ADMIN` accounts. No caller acts on a `SUPERADMIN` or on their own account; those requests return `403`.
 
 The request body is optional: `{"reason": "text"}`, at most 2000 characters. Setting the status an account already has changes nothing and records nothing. Each real Ban or Unban appends one event, which `GET /api/v2/admin/users/:address/moderation-history` returns as `result.events` (newest first, each with `action`, `previousStatus`, `newStatus`, `reason`, `actorAddress`, `createdAt`).
 
@@ -7321,6 +7459,8 @@ Routes marked with * exist only when the related feature is configured: `/api/v2
 | GET | `/api/v2/pools/:address/offerings` | Public |
 | GET | `/api/v2/pools/:address/reviews` | Public |
 | GET | `/api/v2/vouchers/:address/reviews/me` | User session |
+| GET | `/api/v2/vouchers/:address/holders` | Active approved owner, owning Safe signer, global administrator, or in-scope Regional Admin |
+| GET | `/api/v2/vouchers/:address/holders/:safeAddress/profiles` | Same as voucher holders, for a known multisig currently holding the voucher |
 | PUT | `/api/v2/vouchers/:address/reviews/me` | User session |
 | PUT | `/api/v2/vouchers/:address/reviews/:id/reply` | User session |
 | POST | `/api/v2/vouchers/:address/reviews/:id/flag` | User session |
@@ -7405,6 +7545,12 @@ Routes marked with * exist only when the related feature is configured: `/api/v2
 | GET | `/api/v2/admin/router/graph` | Admin |
 | GET | `/api/v2/users/me/reports` | User session |
 | GET | `/api/v2/users/me/reports/:id` | User session |
+| GET | `/api/v2/regions/me` | User session |
+| GET, POST | `/api/v2/admin/regions` | Administrative |
+| GET | `/api/v2/admin/regions/countries` | Administrative |
+| GET | `/api/v2/admin/regions/countries/:code` | Administrative |
+| PUT | `/api/v2/admin/regions/:id` | Administrative |
+| PUT | `/api/v2/admin/regions/:id/assignments/:address` | Administrative |
 | GET | `/api/v2/admin/users` | Administrative |
 | PUT | `/api/v2/admin/users/:address/role` | Superadmin |
 | POST | `/api/v2/admin/users/:address/key-rotation` | Superadmin |

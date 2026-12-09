@@ -14,6 +14,9 @@ type (
 	Store interface {
 		ListTransferSearchTokens(context.Context, pgx.Tx, CatalogFilter) ([]string, error)
 		CuratedCatalogStore
+		RegionStore
+		ListingReviewStore
+		RegionalResourceStore
 		MessagingStore
 		SuggestUsername(context.Context, pgx.Tx, string) (string, error)
 		SearchRecipients(context.Context, pgx.Tx, string, int64, string) ([]Recipient, error)
@@ -122,6 +125,10 @@ type (
 		GetUserByEmail(context.Context, pgx.Tx, string) (User, error)
 		IdentityAvailability(context.Context, pgx.Tx, *string, *string, *string, *string) (IdentityTaken, error)
 		GetUserByID(context.Context, pgx.Tx, uint64) (User, error)
+		GetVoucherHolderSubject(context.Context, string, int64) (VoucherHolderSubject, error)
+		RegionalVoucherHolderAccess(context.Context, RegionActor, int64, string, []string) (bool, error)
+		ListVoucherHolderIdentities(context.Context, []string, int64, string) ([]VoucherHolderIdentity, error)
+		VoucherHolderSignerProfiles(context.Context, int64, string) ([]PublicProfileReference, error)
 		GetUserAccessByID(context.Context, uint64) (UserAccess, error)
 		RotateUserAddress(context.Context, pgx.Tx, AddressRotationRequest) (AddressRotationResult, error)
 		ListAddressRotationsByUser(context.Context, pgx.Tx, uint64) ([]AddressRotation, error)

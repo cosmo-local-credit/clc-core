@@ -14,11 +14,12 @@ type (
 	// pipeline's record. Most fields are pointers: catalog rows merged from
 	// sparse sources (federation import, deploy metadata) may lack them.
 	Pool struct {
-		ID      uint64  `db:"id"                              json:"id"`
-		ChainID int64   `db:"chain_id"                        json:"chainId"`
-		Address string  `db:"address"                         json:"address"`
-		Active  bool    `db:"active" json:"active"`
-		Name    *string `db:"name"                            json:"name"`
+		ID            uint64        `db:"id"                              json:"id"`
+		ChainID       int64         `db:"chain_id"                        json:"chainId"`
+		Address       string        `db:"address"                         json:"address"`
+		Active        bool          `db:"active" json:"active"`
+		ListingStatus ListingStatus `db:"listing_status" json:"listingStatus,omitempty"`
+		Name          *string       `db:"name"                            json:"name"`
 		// ContractName is the immutable SwapPool name. Name is the effective
 		// catalog label, which may be an owner-set display-name override.
 		ContractName         *string  `db:"contract_name"                   json:"contractName"`

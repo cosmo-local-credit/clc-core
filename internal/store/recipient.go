@@ -33,7 +33,7 @@ const (
     UNION ALL
     SELECT 'pool', COALESCE(display_name, name), COALESCE(display_name, name), address,
            chain_id
-    FROM pools WHERE active AND ($2::BIGINT = 0 OR chain_id = $2) AND COALESCE(display_name, name) IS NOT NULL
+    FROM pools WHERE active AND listing_status = 'approved' AND ($2::BIGINT = 0 OR chain_id = $2) AND COALESCE(display_name, name) IS NOT NULL
 ) SELECT kind, name, alias, address, chain_id FROM recipients `
 
 	// recipientForwardLookup starts with the unique current claim, then uses
@@ -53,7 +53,7 @@ FROM identity_claims c JOIN pools p ON p.chain_id = CASE
     THEN split_part(c.owner_key, ':', 1)::BIGINT END
     AND lower(p.address) = split_part(c.owner_key, ':', 2)
 WHERE c.namespace = 'recipient' AND c.name = normalize_identity_name($1)
-  AND c.owner_kind = 'pool' AND p.active AND ($2::BIGINT = 0 OR p.chain_id = $2)`
+  AND c.owner_kind = 'pool' AND p.active AND p.listing_status = 'approved' AND ($2::BIGINT = 0 OR p.chain_id = $2)`
 
 	recipientSearchQuery = `WITH recipients AS (
     SELECT 'user'::TEXT AS kind, username AS name, username AS alias,
@@ -72,7 +72,7 @@ WHERE c.namespace = 'recipient' AND c.name = normalize_identity_name($1)
     UNION ALL
     SELECT 'pool', COALESCE(display_name, name), COALESCE(display_name, name), address, chain_id
     FROM pools
-    WHERE active AND ($2::BIGINT = 0 OR chain_id = $2)
+    WHERE active AND listing_status = 'approved' AND ($2::BIGINT = 0 OR chain_id = $2)
       AND COALESCE(display_name, name) IS NOT NULL
       AND normalize_identity_name(COALESCE(display_name, name)) LIKE '%' || normalize_identity_name($1) || '%' ESCAPE '\'
 ) SELECT kind, name, alias, address, chain_id FROM recipients
