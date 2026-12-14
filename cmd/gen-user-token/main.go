@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	defaultExpiry = 30 * 24 * time.Hour
+	defaultExpiry = 2 * time.Hour
 )
 
 var (
@@ -51,6 +51,10 @@ func init() {
 }
 
 func main() {
+	if expiryFlag <= 0 || expiryFlag > defaultExpiry {
+		lo.Error("token lifetime must be positive and at most two hours")
+		os.Exit(1)
+	}
 	if addressFlag == "" {
 		lo.Error("address is required; pass the user's blockchain_address")
 		os.Exit(1)
@@ -60,13 +64,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	now := time.Now()
 	claims := api.UserJWTClaims{
 		UserID:          userIDFlag,
 		EthereumAddress: addressFlag,
 		Role:            roleFlag,
 		RegisteredClaims: jwt.RegisteredClaims{
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(expiryFlag)),
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(expiryFlag)),
 		},
 	}
 

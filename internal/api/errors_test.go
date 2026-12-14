@@ -14,8 +14,6 @@ func TestUserIdentityConflictPerConstraintCode(t *testing.T) {
 		constraint string
 		wantCode   string
 	}{
-		{"users_email_unique", apiresp.ErrCodeEmailConflict},
-		{"users_phone_unique", apiresp.ErrCodePhoneConflict},
 		{"users_blockchain_address_unique", apiresp.ErrCodeConflict},
 	} {
 		// Wrapped the way scany surfaces it from ScanOne, so the mapping is

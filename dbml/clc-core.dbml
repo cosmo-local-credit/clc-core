@@ -245,8 +245,8 @@ Table "users" {
   "id" int4 [pk, not null, increment]
   "blockchain_address" text [unique, not null, check: `blockchain_address ~ '^0x[0-9a-fA-F]{40}$'::text`]
   "name" text [not null]
-  "email" text [unique]
-  "phone" text [unique]
+  "email" text
+  "phone" text
   "country" text [not null, default: '']
   "role" user_role [not null, default: 'USER']
   "status" user_status [not null, default: 'PENDING']
@@ -257,7 +257,6 @@ Table "users" {
   "default_voucher_id" int4
 
   Checks {
-    `(email IS NOT NULL) OR (phone IS NOT NULL)` [name: 'users_at_least_one_contact']
     `(max_pools >= 0) AND (max_tokens >= 0)` [name: 'users_quotas_nonneg']
   }
 

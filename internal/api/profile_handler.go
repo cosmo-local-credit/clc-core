@@ -2,8 +2,8 @@ package api
 
 import (
 	"errors"
-	"golang.org/x/text/unicode/norm"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -14,13 +14,17 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/labstack/echo/v5"
 	"github.com/riverqueue/river"
+	"golang.org/x/text/unicode/norm"
+)
+
+var (
+	e164Phone = regexp.MustCompile(`^\+[1-9]\d{7,14}$`)
 )
 
 func newPendingSIWEUser(address string) store.User {
 	return store.User{
 		EthereumAddress: address,
 		Name:            "",
-		Email:           pendingSIWEEmail(address),
 		Role:            "USER",
 		Status:          "APPROVED",
 	}
@@ -30,12 +34,19 @@ func pendingSIWEEmail(address string) string {
 	return "pending+" + strings.TrimPrefix(strings.ToLower(address), "0x") + "@clc.local"
 }
 
+func profileEmail(address, email string) string {
+	if strings.EqualFold(email, pendingSIWEEmail(address)) {
+		return ""
+	}
+	return strings.ToLower(email)
+}
+
 func profileUpdateFromRequest(address string, req apiresp.UpdateProfileRequest) (store.UserProfileUpdate, error) {
 	update := store.UserProfileUpdate{
 		Address:           address,
 		Username:          req.Username,
 		Name:              req.Name,
-		Email:             req.Email,
+		Email:             profileEmail(address, req.Email),
 		Phone:             req.Phone,
 		Country:           req.Country,
 		PreferredCurrency: req.PreferredCurrency,
@@ -62,6 +73,9 @@ func profileUpdateFromRequest(address string, req apiresp.UpdateProfileRequest) 
 		}
 	}
 
+	if req.Phone != "" && !e164Phone.MatchString(req.Phone) {
+		return update, errors.New("invalid phone number")
+	}
 	if req.Username != nil {
 		name := norm.NFC.String(strings.TrimSpace(*req.Username))
 		if !store.ValidUsername(name) {
@@ -323,8 +337,6 @@ func (a *API) profileUpdateHandler(c *echo.Context) error {
 				Description: "user not found",
 			})
 		}
-		// email/phone are unique across users: claiming one already bound to
-		// another account is a caller-fixable 409, not an internal error.
 		if conflict, ok := userIdentityConflict(err); ok {
 			return c.JSON(http.StatusConflict, conflict)
 		}

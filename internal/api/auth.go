@@ -11,6 +11,7 @@ import (
 	apiresp "github.com/cosmo-local-credit/clc-core/pkg/api"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/labstack/echo/v5"
 )
@@ -43,20 +44,29 @@ const (
 
 	userAuthCookieName    = "__clc_auth"
 	serviceAuthCookieName = "__ge_cust_auth"
-	userCookieDuration    = 30 * 24 * time.Hour
+	userCookieDuration    = 2 * time.Hour
+	adminAuthCookieName   = "__clc_admin_auth"
+	clientHeader          = "X-CLC-Client"
+	sessionHeader         = "X-CLC-Session"
 )
 
-// generateUserToken creates a signed EdDSA JWT for a user session valid for 30 days.
+// generateUserToken creates a signed EdDSA JWT for a user session with a fresh inactivity deadline.
 func (a *API) generateUserToken(user store.User) (string, error) {
+	now := time.Now()
 	claims := UserJWTClaims{
 		UserID:          user.ID,
 		EthereumAddress: user.EthereumAddress,
 		Role:            user.Role,
 		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(userCookieDuration)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			ID:        uuid.NewString(),
+			ExpiresAt: jwt.NewNumericDate(now.Add(userCookieDuration)),
+			IssuedAt:  jwt.NewNumericDate(now),
 		},
 	}
+	return a.signSession(claims)
+}
+
+func (a *API) signSession(claims UserJWTClaims) (string, error) {
 	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
 	return token.SignedString(a.signingKey)
 }
@@ -76,13 +86,27 @@ func (a *API) authCookieSameSite() http.SameSite {
 	return http.SameSiteLaxMode
 }
 
+// Web and Admin share an API host. Select exactly one cookie per request.
+// This selector grants no privileges. All authorization uses verified claims.
+func userCookieName(c *echo.Context) string {
+	if c.Request().Header.Get(clientHeader) == "admin" {
+		return adminAuthCookieName
+	}
+	return userAuthCookieName
+}
+
 // setUserAuthCookie writes an HttpOnly cookie carrying the user JWT.
 // Secure is only set in production mode so local HTTP dev still works.
 func (a *API) setUserAuthCookie(c *echo.Context, tokenStr string) {
+	a.writeSessionCookie(c, tokenStr, time.Now().Add(userCookieDuration))
+}
+
+func (a *API) writeSessionCookie(c *echo.Context, tokenStr string, expiry time.Time) {
+	c.Response().Header().Set("Cache-Control", "private, no-store")
 	c.SetCookie(&http.Cookie{
-		Name:     userAuthCookieName,
+		Name:     userCookieName(c),
 		Value:    tokenStr,
-		Expires:  time.Now().Add(userCookieDuration),
+		Expires:  expiry,
 		HttpOnly: true,
 		Secure:   a.prod,
 		Path:     "/",
@@ -94,7 +118,7 @@ func (a *API) setUserAuthCookie(c *echo.Context, tokenStr string) {
 // match setUserAuthCookie so the browser overwrites the existing cookie.
 func (a *API) clearUserAuthCookie(c *echo.Context) {
 	c.SetCookie(&http.Cookie{
-		Name:     userAuthCookieName,
+		Name:     userCookieName(c),
 		Value:    "",
 		Expires:  time.Unix(0, 0),
 		MaxAge:   -1,
@@ -118,7 +142,7 @@ func (a *API) clearUserAuthCookie(c *echo.Context) {
 // me a token for the session I already have".
 //
 // It echoes the token that authenticated the request rather than minting a new
-// one. Calling generateUserToken here would issue a fresh 30-day token on every
+// one. Calling generateUserToken here would issue a fresh two-hour token on every
 // upload, rolling the session forward for as long as someone keeps uploading —
 // a session that never expires.
 //
@@ -131,7 +155,7 @@ func (a *API) clearUserAuthCookie(c *echo.Context) {
 // changes with it.
 func (a *API) storageTokenHandler(c *echo.Context) error {
 	tokenStr := ""
-	if cookie, err := c.Cookie(userAuthCookieName); err == nil {
+	if cookie, err := c.Cookie(userCookieName(c)); err == nil {
 		tokenStr = cookie.Value
 	}
 	// A caller already authenticating by header gets that same token back, so the
@@ -196,7 +220,7 @@ func (a *API) authenticateCaller(c *echo.Context) callerVerification {
 	verification := callerInvalid
 
 	// 1. Try user JWT from __clc_auth cookie.
-	if cookie, err := c.Cookie(userAuthCookieName); err == nil && cookie.Value != "" {
+	if cookie, err := c.Cookie(userCookieName(c)); err == nil && cookie.Value != "" {
 		if claims, parseErr := a.parseUserJWT(cookie.Value); parseErr == nil {
 			verification = a.verifyUserCredential(c, claims)
 			if verification == callerVerified {
@@ -439,7 +463,9 @@ func (a *API) parseUserJWT(tokenStr string) (*UserJWTClaims, error) {
 		return nil, errors.New("invalid token")
 	}
 	claims, ok := token.Claims.(*UserJWTClaims)
-	if !ok {
+	if !ok || claims.UserID == 0 || claims.IssuedAt == nil || claims.ExpiresAt == nil ||
+		claims.IssuedAt.After(time.Now()) || !claims.ExpiresAt.After(claims.IssuedAt.Time) ||
+		claims.ExpiresAt.Sub(claims.IssuedAt.Time) > userCookieDuration {
 		return nil, errors.New("invalid claims")
 	}
 	return claims, nil

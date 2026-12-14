@@ -853,7 +853,7 @@ UPDATE users
 SET blockchain_address = $2::TEXT,
     email = CASE
         WHEN email = 'pending+' || substr(lower($1::TEXT), 3) || '@clc.local'
-        THEN 'pending+' || substr(lower($2::TEXT), 3) || '@clc.local'
+        THEN NULL
         ELSE email
     END
 WHERE id = $3 AND lower(blockchain_address) = lower($1::TEXT)
@@ -937,32 +937,12 @@ RETURNING id, user_id, old_address, new_address, initiated_by, admin_user_id, cr
 --name: address-is-retired
 SELECT EXISTS (SELECT 1 FROM address_rotations WHERE lower(old_address) = lower($1::TEXT));
 
---name: get-user-by-email
-SELECT id, blockchain_address AS ethereum_address, username, name, COALESCE(email, '') AS email, COALESCE(phone, '') AS phone, COALESCE(country, '') AS country, preferred_currency, bio, website, location_name, geo_lat, geo_lng, avatar_url, role, status, max_pools, max_tokens, max_catalogs, max_offers, max_wants, created_at, updated_at
-FROM users
-WHERE email = $1;
-
 --name: identity-availability
--- NULL skips that identity. Email and phone match users_email_unique and
--- users_phone_unique exactly; the handler lowercases email first, the same way
--- signup does. Username matches normalize_identity_name in the recipient
--- namespace, so a pool display name collides with a username. $4 is the
--- signed-in caller's lowercased address, or NULL: what that user already holds
--- is not taken, keyed the way identity_claims keys a user.
-SELECT
-    (CASE WHEN $1::text IS NULL THEN NULL ELSE EXISTS (
-        SELECT 1 FROM users
-        WHERE email = $1::text AND lower(blockchain_address) IS DISTINCT FROM $4::text
-    ) END)::boolean,
-    (CASE WHEN $2::text IS NULL THEN NULL ELSE EXISTS (
-        SELECT 1 FROM users
-        WHERE phone = $2::text AND lower(blockchain_address) IS DISTINCT FROM $4::text
-    ) END)::boolean,
-    (CASE WHEN $3::text IS NULL THEN NULL ELSE EXISTS (
-        SELECT 1 FROM identity_claims
-        WHERE namespace = 'recipient' AND name = normalize_identity_name($3::text)
-        AND (owner_kind, owner_key) IS DISTINCT FROM ('user', $4::text)
-    ) END)::boolean;
+SELECT EXISTS (
+    SELECT 1 FROM identity_claims
+    WHERE namespace = 'recipient' AND name = normalize_identity_name($1::text)
+      AND (owner_kind, owner_key) IS DISTINCT FROM ('user', $2::text)
+);
 
 --name: update-user-status
 UPDATE users

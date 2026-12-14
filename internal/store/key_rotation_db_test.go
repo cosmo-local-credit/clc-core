@@ -113,7 +113,7 @@ func TestRotateUserAddressMovesEverythingTheOwnerWrote(t *testing.T) {
 	assert.False(t, result.Replayed)
 	assert.Equal(t, user.ID, result.User.ID)
 	assert.Equal(t, newAddress, result.User.EthereumAddress)
-	assert.Equal(t, "pending+"+newLower[2:]+"@clc.local", result.User.Email)
+	assert.Empty(t, result.User.Email)
 	require.Len(t, result.MovedPasskeys, 1)
 	assert.Equal(t, "rotation-active", result.MovedPasskeys[0].CredentialID)
 	assert.Equal(t, WebAuthnMoved, result.MovedPasskeys[0].State)
