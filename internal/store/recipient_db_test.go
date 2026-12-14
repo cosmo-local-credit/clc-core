@@ -32,7 +32,7 @@ func recipientTestStore(t *testing.T) *Pg {
 	return concrete
 }
 
-func TestRecipientPhoneSearchRequiresTheFullNormalizedNumber(t *testing.T) {
+func TestRecipientSearchDoesNotUseContacts(t *testing.T) {
 	pg := recipientTestStore(t)
 	ctx := context.Background()
 	tx, err := pg.Pool().Begin(ctx)
@@ -61,46 +61,14 @@ func TestRecipientPhoneSearchRequiresTheFullNormalizedNumber(t *testing.T) {
         VALUES(100,$1,$2,$3,'071777')`, randomAddress(t, tx), marker+"pool", marker+"symbol")
 	require.NoError(t, err)
 
-	for query, alias := range map[string]string{
-		"071":              marker + "0",
-		"(071) 234-5678":   marker + "1",
-		"+254 712 345 678": marker + "2",
-		"00712345678":      marker + "3",
-	} {
+	for _, query := range []string{"(071) 234-5678", "+254 712 345 678", "00712345678", marker + "1@example.test"} {
 		found, err := pg.SearchRecipients(ctx, tx, query, 100, "user")
 		require.NoError(t, err)
-		require.Len(t, found, 1)
-		require.Equal(t, alias, found[0].Alias)
-		require.Equal(t, alias, found[0].Name, "profile names must never leave recipient lookup")
-	}
-	for _, query := range []string{"07", "+0(7)", "+254 712", "007", "999999"} {
-		found, err := pg.SearchRecipients(ctx, tx, query, 100, "")
-		require.NoError(t, err)
 		require.Empty(t, found)
+		_, err = pg.ResolveRecipient(ctx, tx, query, 100, false)
+		require.ErrorIs(t, err, pgx.ErrNoRows)
 	}
-	found, err := pg.SearchRecipients(ctx, tx, "071", 100, "pool")
-	require.NoError(t, err)
-	require.Empty(t, found)
-
-	// Keep an exact lookup indexed even when many profiles share a prefix.
-	_, err = tx.Exec(ctx, `INSERT INTO users(blockchain_address,name,email,username,phone,status)
-        SELECT '0x' || md5($1 || i::TEXT) || '00000000', 'Phone User',
-            $1 || i::TEXT || '@example.test', $1 || i::TEXT, '071555' || i::TEXT, 'APPROVED'
-        FROM generate_series(1,10000) i`, marker+"limit")
-	require.NoError(t, err)
-	found, err = pg.SearchRecipients(ctx, tx, "0715559999", 100, "")
-	require.NoError(t, err)
-	require.Len(t, found, 1)
-	require.Equal(t, marker+"limit9999", found[0].Alias)
-	rows, err := tx.Query(ctx, "EXPLAIN (ANALYZE, BUFFERS) "+recipientPhoneSearchQuery, "0715559999", 100, "")
-	require.NoError(t, err)
-	plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	require.NoError(t, err)
-	require.Contains(t, strings.Join(plan, "\n"), "users_recipient_phone_exact_idx")
-	t.Log("Exact-phone plan on 10,000 same-prefix profiles:\n" + strings.Join(plan, "\n"))
-
-	// Phone input does not change name discovery.
-	found, err = pg.SearchRecipients(ctx, tx, marker+"pool", 100, "")
+	found, err := pg.SearchRecipients(ctx, tx, marker+"pool", 100, "")
 	require.NoError(t, err)
 	require.Len(t, found, 1)
 	require.Equal(t, "pool", found[0].Kind)

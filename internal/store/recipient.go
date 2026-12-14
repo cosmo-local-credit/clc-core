@@ -80,14 +80,6 @@ WHERE c.namespace = 'recipient' AND c.name = normalize_identity_name($1)
         ORDER BY (normalize_identity_name(alias) = normalize_identity_name($4)) DESC,
                  lower(alias), kind, address LIMIT 20`
 
-	recipientPhoneSearchQuery = `SELECT 'user'::TEXT AS kind,
-    username AS name, username AS alias,
-    blockchain_address AS address, $2::BIGINT AS chain_id
-FROM users
-WHERE username IS NOT NULL AND status = 'APPROVED' AND NOT user_retiring(id) AND ($3 = '' OR $3 = 'user')
-  AND regexp_replace(phone, '[^0-9]', '', 'g') = $1
-ORDER BY lower(username), blockchain_address LIMIT 20`
-
 	recipientDeploymentOwnersQuery = `SELECT owner_key FROM identity_claims
         WHERE starts_with(owner_key, 'deploy:') FOR UPDATE SKIP LOCKED`
 )
@@ -169,7 +161,17 @@ func (pg *Pg) assignUsername(ctx context.Context, tx pgx.Tx, address, hint strin
 	return "", ErrNoUsernameAvailable
 }
 
+// A contact-shaped query must not accidentally resolve as a numeric alias.
+func isContactQuery(query string) bool {
+	query = strings.TrimSpace(query)
+	return strings.Contains(query, "@") || (recipientPhonePattern.MatchString(query) &&
+		(strings.HasPrefix(query, "+") || len(recipientPhoneFormatting.ReplaceAllString(query, "")) >= 7))
+}
+
 func (pg *Pg) SearchRecipients(ctx context.Context, tx pgx.Tx, query string, chainID int64, kind string) ([]Recipient, error) {
+	if isContactQuery(query) {
+		return []Recipient{}, nil
+	}
 	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(norm.NFC.String(query))
 	exact := norm.NFC.String(query)
 	rows, err := tx.Query(ctx, recipientSearchQuery, escaped, chainID, kind, exact)
@@ -188,59 +190,13 @@ func (pg *Pg) SearchRecipients(ctx context.Context, tx pgx.Tx, query string, cha
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows.Close()
-	if recipientPhonePattern.MatchString(strings.TrimSpace(query)) {
-		phone := recipientPhoneFormatting.ReplaceAllString(strings.TrimSpace(query), "")
-		if phone != "" {
-			nameMatches := result
-			result = []Recipient{}
-			for _, r := range nameMatches {
-				if NormalizeDeployName(norm.NFC.String(r.Alias)) == NormalizeDeployName(exact) {
-					result = append(result, r)
-				}
-			}
-			phoneRows, err := tx.Query(ctx, recipientPhoneSearchQuery, phone, chainID, kind)
-			if err != nil {
-				return nil, err
-			}
-			defer phoneRows.Close()
-			for phoneRows.Next() {
-				var r Recipient
-				if err := phoneRows.Scan(&r.Kind, &r.Name, &r.Alias, &r.Address, &r.ChainID); err != nil {
-					return nil, err
-				}
-				duplicate := false
-				for _, existing := range result {
-					if existing.Kind == r.Kind && existing.Address == r.Address && existing.ChainID == r.ChainID {
-						duplicate = true
-						break
-					}
-				}
-				if !duplicate && len(result) < 20 {
-					result = append(result, r)
-				}
-			}
-			if err := phoneRows.Err(); err != nil {
-				return nil, err
-			}
-			for _, r := range nameMatches {
-				duplicate := false
-				for _, existing := range result {
-					if existing.Kind == r.Kind && existing.Address == r.Address && existing.ChainID == r.ChainID {
-						duplicate = true
-						break
-					}
-				}
-				if !duplicate && len(result) < 20 {
-					result = append(result, r)
-				}
-			}
-		}
-	}
 	return result, nil
 }
 
 func (pg *Pg) ResolveRecipient(ctx context.Context, tx pgx.Tx, name string, chainID int64, reverse bool) (Recipient, error) {
+	if !reverse && isContactQuery(name) {
+		return Recipient{}, pgx.ErrNoRows
+	}
 	query := recipientForwardLookup + ` LIMIT 2`
 	if reverse {
 		query = recipientProjection + `WHERE lower(address) = lower($1) LIMIT 2`

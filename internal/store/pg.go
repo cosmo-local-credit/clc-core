@@ -211,14 +211,14 @@ type (
 		PeekNonce                          string `query:"peek-nonce"`
 		CheckKeypair                       string `query:"check-keypair"`
 
-		LockQuotaUser                  string `query:"lock-quota-user"`
-		LockVoucherRestoreUsers        string `query:"lock-voucher-restore-users"`
-		GetUserResourceUsage           string `query:"get-user-resource-usage"`
-		GetVoucherOfferingQuota        string `query:"get-voucher-offering-quota"`
-		GetVoucherOfferingQuotaByID    string `query:"get-voucher-offering-quota-by-id"`
-		InsertUser                     string `query:"insert-user"`
-		GetUserByAddress               string `query:"get-user-by-address"`
-		GetUserByEmail                 string `query:"get-user-by-email"`
+		LockQuotaUser               string `query:"lock-quota-user"`
+		LockVoucherRestoreUsers     string `query:"lock-voucher-restore-users"`
+		GetUserResourceUsage        string `query:"get-user-resource-usage"`
+		GetVoucherOfferingQuota     string `query:"get-voucher-offering-quota"`
+		GetVoucherOfferingQuotaByID string `query:"get-voucher-offering-quota-by-id"`
+		InsertUser                  string `query:"insert-user"`
+		GetUserByAddress            string `query:"get-user-by-address"`
+
 		IdentityAvailability           string `query:"identity-availability"`
 		GetUserByID                    string `query:"get-user-by-id"`
 		GetUserAccessByID              string `query:"get-user-access-by-id"`

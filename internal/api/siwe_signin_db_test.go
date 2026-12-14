@@ -18,6 +18,7 @@ import (
 	"github.com/ethereum/go-ethereum/accounts"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -153,7 +154,7 @@ func TestSigninRegistersUnknownWallet(t *testing.T) {
 	assert.Equal(t, body.Result.UserID, user.ID)
 	assert.Equal(t, address, user.EthereumAddress, "stored in the EIP-55 form the SIWE parser returns")
 	assert.Equal(t, "Sign-in card", user.Name)
-	assert.Equal(t, "pending+"+strings.ToLower(address[2:])+"@clc.local", user.Email)
+	assert.Empty(t, user.Email)
 	assert.Equal(t, "", user.Phone)
 	assert.Nil(t, user.Username)
 	assert.Equal(t, "APPROVED", user.Status)
@@ -258,7 +259,7 @@ func TestSigninJoinsConcurrentRegistration(t *testing.T) {
 // The placeholder email is derived from the address, so only an account that
 // copied it into its own profile can hold it. That is a conflict to report,
 // and the wallet is not registered.
-func TestSigninReportsHeldPlaceholderEmail(t *testing.T) {
+func TestSigninIgnoresHeldPlaceholderEmail(t *testing.T) {
 	a := newSigninAPI(t)
 	key, address := newSigninWallet(t, a)
 	_, squatter := newSigninWallet(t, a)
@@ -270,11 +271,73 @@ func TestSigninReportsHeldPlaceholderEmail(t *testing.T) {
 	require.NoError(t, err)
 
 	res := postSignin(t, a, key)
-	require.Equal(t, http.StatusConflict, res.Code, res.Body.String())
-	assert.Equal(t, "E17", decodeSignin(t, res).Code)
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
 
 	var count int
 	require.NoError(t, a.store.Pool().QueryRow(ctx,
 		`SELECT count(*) FROM users WHERE lower(blockchain_address) = lower($1)`, address).Scan(&count))
-	assert.Zero(t, count)
+	assert.Equal(t, 1, count)
+}
+
+func TestSessionActivityRequiresLiveMatchingSessionDB(t *testing.T) {
+	a := newSigninAPI(t)
+	key, _ := newSigninWallet(t, a)
+	result := postSignin(t, a, key)
+	require.Equal(t, 200, result.Code)
+	cookie := result.Result().Cookies()[0]
+	require.Equal(t, userAuthCookieName, cookie.Name)
+	claims, err := a.parseUserJWT(cookie.Value)
+	require.NoError(t, err)
+	require.NotEmpty(t, claims.ID)
+	require.Equal(t, 2*time.Hour, claims.ExpiresAt.Sub(claims.IssuedAt.Time))
+	call := func(method, client, id string) *httptest.ResponseRecorder {
+		path := "/auth/session"
+		if method == "POST" {
+			path += "/activity"
+		}
+		req := httptest.NewRequest(method, path, nil)
+		req.AddCookie(cookie)
+		req.Header.Set(clientHeader, client)
+		req.Header.Set(sessionHeader, id)
+		rec := httptest.NewRecorder()
+		a.router.ServeHTTP(rec, req)
+		return rec
+	}
+	issue := func(age, life time.Duration) {
+		now := time.Now().Add(-age)
+		claims.IssuedAt = jwt.NewNumericDate(now)
+		claims.ExpiresAt = jwt.NewNumericDate(now.Add(life))
+		cookie.Value, err = a.signSession(*claims)
+		require.NoError(t, err)
+	}
+	issue(time.Hour, 2*time.Hour)
+	get := call("GET", "", "")
+	require.Equal(t, 200, get.Code)
+	assert.Empty(t, get.Result().Cookies())
+	assert.Contains(t, get.Body.String(), claims.ID)
+	assert.Contains(t, get.Body.String(), claims.ExpiresAt.UTC().Format(time.RFC3339))
+	assert.Equal(t, 204, call("GET", "admin", "").Code)
+	for _, id := range []string{"", "other"} {
+		rec := call("POST", "", id)
+		assert.Equal(t, 204, rec.Code)
+		assert.Empty(t, rec.Result().Cookies())
+	}
+	cookie.Name = adminAuthCookieName
+	assert.Equal(t, 204, call("GET", "", "").Code)
+	rec := call("POST", "admin", claims.ID)
+	require.Equal(t, 200, rec.Code)
+	renewed := rec.Result().Cookies()[0]
+	assert.Equal(t, adminAuthCookieName, renewed.Name)
+	parsed, err := a.parseUserJWT(renewed.Value)
+	require.NoError(t, err)
+	assert.Equal(t, claims.ID, parsed.ID)
+	assert.WithinDuration(t, time.Now().Add(2*time.Hour), parsed.ExpiresAt.Time, 3*time.Second)
+	issue(3*time.Hour, 2*time.Hour)
+	assert.Equal(t, 204, call("POST", "admin", claims.ID).Code)
+	issue(time.Minute, 30*24*time.Hour)
+	assert.Equal(t, 204, call("GET", "admin", "").Code)
+	issue(time.Minute, 2*time.Hour)
+	_, err = a.store.Pool().Exec(context.Background(), "UPDATE users SET status='REJECTED' WHERE id=$1", claims.UserID)
+	require.NoError(t, err)
+	assert.Equal(t, 204, call("POST", "admin", claims.ID).Code)
 }

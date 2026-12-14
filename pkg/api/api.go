@@ -155,7 +155,7 @@ type (
 		Message   string `json:"message" validate:"required"`
 		Signature string `json:"signature" validate:"required"`
 		Name      string `json:"name" validate:"required"`
-		Email     string `json:"email" validate:"required,email"`
+		Email     string `json:"email" validate:"omitempty,email"`
 	}
 
 	SigninRequest struct {

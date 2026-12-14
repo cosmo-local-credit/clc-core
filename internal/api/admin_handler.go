@@ -16,7 +16,7 @@ import (
 
 // adminListUsersHandler serves the account directory: one cursor page of
 // accounts, newest first, narrowed by an optional approval `status` and an
-// optional `q` over name, username, email, phone and address.
+// optional `q` over name, username and address.
 //
 // It used to answer with the whole table and no search, which left the console
 // downloading every account to filter in the browser. Both jobs are the
@@ -347,8 +347,6 @@ func (a *API) adminUpdateUserProfileHandler(c *echo.Context) error {
 				Description: "user not found",
 			})
 		}
-		// email and phone are unique across accounts, so claiming one that
-		// belongs to another account is a caller-fixable 409.
 		if conflict, ok := userIdentityConflict(err); ok {
 			return c.JSON(http.StatusConflict, conflict)
 		}

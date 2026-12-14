@@ -247,6 +247,7 @@ func New(o APIOpts) *API {
 	// the session cookie; see keyRotationHandler.
 	authGroup.POST("/key-rotation", a.keyRotationHandler)
 	authGroup.GET("/session", a.sessionHandler)
+	authGroup.POST("/session/activity", a.sessionHandler)
 	// Resolves the session inside the handler, like /session; see its comment.
 	authGroup.GET("/webauthn/credentials", a.webAuthnCredentialsHandler)
 

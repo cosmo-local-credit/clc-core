@@ -89,13 +89,13 @@ Both are EdDSA tokens. The service verifies them with one public key.
 #### User JWT
 
 The service issues a user JWT after a successful sign-in for an approved user.
-The service sends the token in an `HttpOnly` cookie named `__clc_auth`.
+Web uses the `HttpOnly` cookie `__clc_auth`. Admin sends `X-CLC-Client: admin` on every request and uses a separate `__clc_admin_auth` cookie. Both cookies have the same access checks.
 A client can also send the same token in the header `Authorization: Bearer <token>`.
 
 | Property | Value |
 |---|---|
 | Algorithm | EdDSA |
-| Lifetime | 30 days |
+| Lifetime | Two hours from sign-in or last confirmed activity |
 | Cookie name | `__clc_auth` |
 | Cookie path | `/` |
 | Cookie `Secure` flag | Set in production mode only |
@@ -168,7 +168,7 @@ Credit. Optional public personalization keeps its guest fallback.
 2. Build an EIP-4361 message that contains the nonce. Sign the message with the wallet.
 3. Send the signed message to one of these routes:
    - `POST /auth/signup` creates an account and signs it in.
-   - `POST /auth/signin` signs in, and first registers an unknown address with placeholder details.
+   - `POST /auth/signin` signs in, and first registers an unknown address without contact details.
    - `POST /auth/siwe/verify` creates an account for an unknown address and signs in.
 4. On success, the service sets the `__clc_auth` cookie. The browser sends it with each later request.
 5. Send `POST /auth/logout` to clear the cookie.
@@ -238,8 +238,6 @@ Use the HTTP status and the `code` field in client logic.
 | `E14` | The relayer executor does not match. |
 | `E15` | WebAuthn verification failed. |
 | `E16` | The request conflicts with existing data, for example a name that is in use. |
-| `E17` | The email is linked to another account. |
-| `E18` | The phone number is linked to another account. |
 | `E19` | A private share or a confirmed send is not available. |
 | `E20` | The sign-in card was replaced by a key rotation. The address can never sign in or register again. |
 | `E21` | The passkey belongs to an account that replaced its sign-in card. Sign in with the new card to register the passkey on the new wallet. |
@@ -262,7 +260,7 @@ Use the HTTP status and the `code` field in client logic.
 | 401 | Authentication is missing or invalid (`E06`). |
 | 403 | The caller lacks the right role or ownership (`E10`). |
 | 404 | The route or the record does not exist (`E03`, `E07`). |
-| 409 | The request conflicts with existing data (`E16`, `E17`, `E18`, `E21`). |
+| 409 | The request conflicts with existing data (`E16`, `E21`). |
 | 410 | The sign-in card was replaced (`E20`). |
 | 413 | The body is larger than 1 MB (`E08`). |
 | 429 | A rate limit is exceeded (`E11`). |
@@ -285,8 +283,8 @@ The routes in this section are not under `/api/v2`. They use the `/auth` prefix.
 | Attribute | Value |
 |---|---|
 | Name | `__clc_auth` |
-| Value | EdDSA JWT with claims `userId`, `ethereumAddress`, `role`, `exp`, `iat` |
-| Lifetime | 30 days |
+| Value | EdDSA JWT with claims `userId`, `ethereumAddress`, `role`, `exp`, `iat`, `jti` |
+| Lifetime | Two hours from sign-in or last confirmed activity |
 | `HttpOnly` | Always |
 | `Path` | `/` |
 | `Secure` | Set in production mode only |
@@ -368,14 +366,14 @@ Request body:
 | `message` | string | Yes | SIWE message. |
 | `signature` | string | Yes | SIWE signature. |
 | `name` | string | Yes | Display name. |
-| `email` | string | Yes | Must be a valid email. The server stores it in lower case. |
+| `email` | string | No | Supply a valid email or leave it empty. The server stores it in lower case. |
 
 The server runs these steps in order.
 
 1. Recover the signer from the signature.
 2. Compare the signer with the address on line 2 of the message.
 3. Consume the nonce.
-4. Check that the address and the email are not in use.
+4. Check that the address is available. Email and phone may be shared.
 5. Create the user.
 
 Response `200`:
@@ -396,8 +394,6 @@ Errors:
 | `400` | `E04` | A field fails validation. |
 | `400` | `E04` | The signature is not valid, the signer does not match line 2, or the nonce is not valid or is expired. |
 | `409` | `E16` | The address is already linked to a user. Use `POST /auth/signin` instead. |
-| `409` | `E17` | The email is already linked to another user. The address is not registered. |
-| `409` | `E16` or `E17` | Another request registered the same address or email at the same time. The code follows the constraint that failed. |
 
 ### 4.3 `POST /auth/signin`
 
@@ -405,7 +401,7 @@ Errors:
 
 Signs in a user. The response sets the session cookie.
 
-A new address is registered first, so any wallet that signs a valid message can sign in. The user gets the status `APPROVED`, the role `USER`, the name `Sign-in card` and the placeholder email `pending+<address without 0x>@clc.local`. The bulk sign-in card generator registers its cards with the same values. The caller can set real values with `POST /auth/profile`.
+A new address is registered first, so any wallet that signs a valid message can sign in. The user gets the status `APPROVED`, the role `USER`, the name `Sign-in card` and no contact details. The bulk sign-in card generator registers its cards with the same values. The caller can set real values with `POST /auth/profile`.
 
 Request body:
 
@@ -431,7 +427,6 @@ Errors:
 | `400` | `E02` | The body is not valid JSON. |
 | `400` | `E04` | A field is missing, the signature is not valid, the signer does not match line 2, or the nonce is not valid or is expired. |
 | `403` | `E10` | The user status is `PENDING` or `REJECTED`. |
-| `409` | `E17` | The placeholder email of the new address is linked to another user. The address is not registered. |
 | `410` | `E20` | The address is a replaced sign-in card. The service does not register it again. |
 
 ### 4.4 `POST /auth/siwe/verify`
@@ -440,7 +435,7 @@ Errors:
 
 Signs in a user and registers the user if the address is new. Use this route for wallet SDKs. The request has the same fields as `POST /auth/signin`.
 
-A new address creates a user with the status `APPROVED`, the role `USER` and an empty name. The email is a placeholder of the form `pending+<address without 0x>@clc.local`. The caller can set real values with `POST /auth/profile`.
+A new address creates a user with the status `APPROVED`, the role `USER` and an empty name. The new account has no contact details. The caller can set real values with `POST /auth/profile`.
 
 If the user status is `PENDING`, the server can approve the user later from the legacy federation data. The response is still `403`.
 
@@ -460,7 +455,7 @@ Response `200`:
 }
 ```
 
-`address` is the address as stored for the user. `expiresAt` is 30 days after the response, in RFC 3339 format.
+`address` is the address as stored for the user. `expiresAt` is two hours after sign-in, in RFC 3339 format.
 
 Errors:
 
@@ -535,6 +530,15 @@ Errors:
 
 ### 4.7 `GET /auth/session`
 
+A session check preserves the current expiry even when the role changes.
+The Web and Admin clients renew after an interaction through
+`POST /auth/session/activity` with `X-CLC-Session` set to the current
+`sessionId`. A successful renewal uses the same response format and moves
+`expiresAt` two hours ahead. A missing, mismatched or expired session returns
+`204`. Clients discard credentials on expiry. Old 30-day tokens require a new
+sign-in. A client can also include the current `X-CLC-Session` on logout to
+avoid clearing a different session.
+
 **Access:** Public. The route reads the `__clc_auth` cookie. It ignores the `Authorization` header.
 
 Returns the session of the caller. The successful response does not use the
@@ -546,7 +550,9 @@ Response `200`:
 {
   "address": "0x1111111111111111111111111111111111111111",
   "chainId": 42220,
-  "role": "USER"
+  "role": "USER",
+  "sessionId": "cce1ce9e-87d3-43cd-8aef-38dd6737dbf7",
+  "expiresAt": "2026-12-14T10:00:00Z"
 }
 ```
 
@@ -656,7 +662,7 @@ Request body:
 |---|---|---|---|
 | `name` | string | No | Maximum 80 characters. Omitted sets an empty name. |
 | `email` | string | No | Must be a valid email. Omitted or empty clears the email. |
-| `phone` | string | No | Omitted or empty clears the phone. |
+| `phone` | string | No | Supply an international E.164 number. Omitted or empty clears the phone. |
 | `country` | string | No | Exactly 2 characters if sent. Omitted sets an empty value. |
 | `username` | string | No | 1 to 80 characters after trimming. The server applies Unicode NFC. Omitted keeps the current value. |
 | `preferredCurrency` | string | No | Maximum 32 characters. Omitted keeps the value. See the note below. |
@@ -690,8 +696,6 @@ Errors:
 | `400` | `E02` | The body is not valid JSON. |
 | `400` | `E04` | A field fails a rule above. The description names the problem. |
 | `404` | `E03` | The user does not exist. |
-| `409` | `E17` | The email is linked to another user. |
-| `409` | `E18` | The phone is linked to another user. |
 | `409` | `E16` | The username is already in use. |
 
 ### 4.10 `POST /auth/storage-token`
@@ -3975,6 +3979,13 @@ A recipient response never has a phone number or contact data. Every recipient r
   A taken name returns `409 E16`.
 - A suggested name adds a number to the end when the name is taken. The service cuts the text by code point so that the result has at most 80 characters.
 
+#### `GET /api/v2/identity/availability`
+
+This public check requires a valid `username` and returns
+`result.username.available`. A missing or invalid username returns `400`.
+Older clients can include contact fields alongside a username. The server
+ignores those fields and reports only username availability.
+
 #### `GET /api/v2/recipients`
 
 **Access:** User or service token.
@@ -3992,12 +4003,7 @@ Rules:
 - A user matches only when `q` is the exact username after case-insensitive normalization. Prefixes and partial usernames return no user. A pool name remains a public partial-text search.
 - Only approved users with a username are searched. Pools are limited to the chain of the service.
 - The order is: exact name matches first, then the lower-case alias, then `kind`, then `address`.
-- Phone search: the service treats `q` as a phone number when it has digits. It can also have a leading `+`, spaces, parentheses and hyphens.
-  After the service removes these characters, the complete normalized phone number must exactly match the stored number. Phone prefixes return nothing.
-  The route keeps every digit, including leading zeros.
-  For example, `071` is not changed to an international number.
-- A phone search returns only users for the phone part. A pool phone is never searched.
-- A phone number is never in the response.
+- Searches for email addresses and phone numbers return no recipients.
 - This route uses a recipient-specific throttle keyed by the caller identity, or by client IP for non-user credentials: one request per second with a burst of 30. It does not consume the Marketplace rate-limit budget.
 - A bad `q` or `kind` returns `400 E04`.
 
@@ -5505,7 +5511,7 @@ Return one page of the account directory. Rows are newest first.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `q` | string | No | Search term. The server searches the name, username, email, phone and address of each account. It does not search country or role. See section 15.1. |
+| `q` | string | No | Search term. The server searches the name, username and address of each account. It does not search country or role. See section 15.1. |
 | `status` | string | No | Filter by approval status. Values are `PENDING`, `APPROVED` and `REJECTED`. The case does not matter. |
 | `roles` | string | No | Filter by role. Send `USER`, `REGIONAL_ADMIN`, `ADMIN`, or `SUPERADMIN` as a comma-separated value, repeat the parameter, or combine both forms. Unknown roles return `400`. Selected roles use OR semantics. |
 | `perPage`, `cursor`, `next` | | No | See section 15.1. |
@@ -5729,8 +5735,8 @@ The route does not change the status, the role or the limits.
 |---|---|---|
 | `username` | string | Optional. The server trims the value. It must have 1 to 80 characters. If you omit it, the account has no username, and `name` is not empty, the server assigns a username. |
 | `name` | string | Maximum 80 characters. |
-| `email` | string | Must be a valid email address. Must be unique across accounts. |
-| `phone` | string | Must be unique across accounts. |
+| `email` | string | Optional. Must be a valid email address when present. |
+| `phone` | string | Optional. Use an international E.164 phone number. |
 | `country` | string | Exactly 2 characters when present. |
 | `preferredCurrency` | string | Optional. Maximum 32 characters. See below. |
 | `bio` | string | Optional. Maximum 500 characters. Send `""` to clear. |
@@ -5778,8 +5784,6 @@ The description is `User profile updated`. The result has the key `user` with th
 | `400` | `E04` | A rule between fields fails (`clearLocation`, `clearAvatar`, blank `locationName`, invalid `username`, blank or too long `preferredCurrency`). The description names the rule. |
 | `404` | `E03` | No user has this address. The description is `user not found`. |
 | `409` | `E16` | The username is in use. |
-| `409` | `E17` | The email belongs to another account. |
-| `409` | `E18` | The phone number belongs to another account. |
 
 ### 15.6 `GET /api/v2/admin/users/:address/pools`
 

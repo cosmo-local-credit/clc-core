@@ -183,24 +183,22 @@ func TestComposeUserPageEveryComposition(t *testing.T) {
 			if !strings.Contains(query.sql, `ESCAPE '\'`) {
 				t.Errorf("%s: every LIKE must declare its escape character:\n%s", name, query.sql)
 			}
-			// Identity and contact columns are searched, and nothing else.
+			// Identity columns are searched, and nothing else.
 			for _, column := range []string{
 				"lower(u.name)",
 				"lower(u.username)",
-				"lower(u.email)",
-				"lower(u.phone)",
 				"lower(u.blockchain_address)",
 			} {
 				if !strings.Contains(query.sql, column) {
 					t.Errorf("%s: search must match %s:\n%s", name, column, query.sql)
 				}
 			}
-			if got := strings.Count(query.sql, "LIKE"); got != 5 {
+			if got := strings.Count(query.sql, "LIKE"); got != 3 {
 				t.Errorf("%s: want one LIKE per searched column, got %d:\n%s", name, got, query.sql)
 			}
-			for _, forbidden := range []string{"lower(u.country)", "lower(u.role)"} {
+			for _, forbidden := range []string{"lower(u.country)", "lower(u.role)", "lower(u.email)", "lower(u.phone)"} {
 				if strings.Contains(query.sql, forbidden) {
-					t.Errorf("%s: %s is a classification, not search text:\n%s", name, forbidden, query.sql)
+					t.Errorf("%s: %s must stay out of search:\n%s", name, forbidden, query.sql)
 				}
 			}
 		}
@@ -221,7 +219,7 @@ func TestComposeUserPageEveryComposition(t *testing.T) {
 }
 
 func TestComposeUserPageBindsOneTermForEveryColumn(t *testing.T) {
-	// Five columns match one term. Binding it per column would make the argument
+	// Three columns match one term. Binding it per column would make the argument
 	// list vary with the column count, and every extra copy is another value the
 	// statement cache has to carry.
 	query := composeUserPage(UserFilter{Term: "ada"}, CatalogFirstPage, 0, 25)
@@ -235,8 +233,8 @@ func TestComposeUserPageBindsOneTermForEveryColumn(t *testing.T) {
 	if terms != 1 {
 		t.Errorf("term bound %d times, want once: %#v", terms, query.args)
 	}
-	if got := strings.Count(query.sql, "$1"); got != 5 {
-		t.Errorf("term placeholder referenced %d times, want 5:\n%s", got, query.sql)
+	if got := strings.Count(query.sql, "$1"); got != 3 {
+		t.Errorf("term placeholder referenced %d times, want 3:\n%s", got, query.sql)
 	}
 }
 

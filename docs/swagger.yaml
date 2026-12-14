@@ -101,12 +101,11 @@ paths:
                   description: Display name.
                 email:
                   type: string
-                  description: Must be a valid email. The server stores it in lower case.
+                  description: Optional. The server lowercases a supplied email address.
               required:
               - message
               - signature
               - name
-              - email
       responses:
         '200':
           description: Registration successful
@@ -144,9 +143,7 @@ paths:
             signer does not match line 2, or the nonce is not valid or is expired.'
         '409':
           $ref: '#/components/responses/Conflict'
-          description: 'E16: The address is already linked to a user. Use POST /auth/signin instead. E17: The email is already
-            linked to another user. The address is not registered. E16 or E17: Another request registered the same address
-            or email at the same time. The code follows the constraint that failed.'
+          description: 'E16: This address is already registered.'
       security: []
   /auth/signin:
     post:
@@ -154,8 +151,8 @@ paths:
       - Auth endpoints
       summary: Sign in, registering a new address
       description: 'Signs in a user and registers the user if the address is new. A new address creates a user with the status
-        APPROVED, the role USER, the name Sign-in card and a placeholder email of the form pending+<address without 0x>@clc.local.
-        The caller can set real values with POST /auth/profile. The response sets the session cookie. Access: Public.'
+        APPROVED, the role USER, the name Sign-in card and no contact details. The caller can set real values with POST /auth/profile.
+        The response sets the session cookie. Access: Public.'
       operationId: postAuthSignin
       requestBody:
         required: true
@@ -208,9 +205,6 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
           description: 'E10: The user status is PENDING or REJECTED.'
-        '409':
-          $ref: '#/components/responses/Conflict'
-          description: 'E17: The placeholder email of the new address is linked to another user. The address is not registered.'
         '410':
           $ref: '#/components/responses/Gone'
           description: 'E20: The address is a replaced sign-in card. The service does not register it again.'
@@ -412,9 +406,8 @@ paths:
       tags:
       - Auth endpoints
       summary: Return the session of the caller
-      description: 'Returns the current database-backed session of the caller. When the stored role differs from the cookie
-        claim, the response refreshes the cookie. All responses are private and no-store. Access: Public. The route reads the
-        ''__clc_auth'' cookie. It ignores the ''Authorization'' header.'
+      description: Returns the current role and expiry without extending the session. Web uses __clc_auth. Admin sends X-CLC-Client
+        set to admin for its separate __clc_admin_auth cookie. Responses are private and no-store.
       operationId: getAuthSession
       responses:
         '200':
@@ -436,14 +429,24 @@ paths:
                     - REGIONAL_ADMIN
                     - ADMIN
                     - SUPERADMIN
+                  sessionId:
+                    type: string
+                    format: uuid
+                  expiresAt:
+                    type: string
+                    format: date-time
                 required:
                 - address
                 - chainId
                 - role
+                - sessionId
+                - expiresAt
               example:
                 address: '0x1111111111111111111111111111111111111111'
                 chainId: 42220
                 role: USER
+                sessionId: cce1ce9e-87d3-43cd-8aef-38dd6737dbf7
+                expiresAt: '2026-12-14T10:00:00Z'
         '204':
           description: The cookie is missing or is not valid. The response has no body.
         '503':
@@ -461,6 +464,76 @@ paths:
       security:
       - {}
       - cookieAuth: []
+  /auth/session/activity:
+    post:
+      tags:
+      - Auth endpoints
+      summary: Renew an active session
+      description: Extends the matching live cookie for two hours following user input. Background reads never extend the
+        deadline.
+      operationId: postAuthSessionActivity
+      responses:
+        '200':
+          description: The caller has a valid session. This response does not use the standard envelope.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  address:
+                    type: string
+                    description: Account address in EIP-55 checksum form.
+                  chainId:
+                    type: integer
+                  role:
+                    type: string
+                    enum:
+                    - USER
+                    - REGIONAL_ADMIN
+                    - ADMIN
+                    - SUPERADMIN
+                  sessionId:
+                    type: string
+                    format: uuid
+                  expiresAt:
+                    type: string
+                    format: date-time
+                required:
+                - address
+                - chainId
+                - role
+                - sessionId
+                - expiresAt
+              example:
+                address: '0x1111111111111111111111111111111111111111'
+                chainId: 42220
+                role: USER
+                sessionId: cce1ce9e-87d3-43cd-8aef-38dd6737dbf7
+                expiresAt: '2026-12-14T10:00:00Z'
+        '204':
+          description: No matching live session.
+        '503':
+          description: E01. Session verification is temporarily unavailable. The session cookie stays intact.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            Retry-After:
+              description: Seconds to wait before verifying the session again.
+              schema:
+                type: integer
+                example: 5
+      security:
+      - {}
+      - cookieAuth: []
+      parameters:
+      - in: header
+        name: X-CLC-Session
+        required: true
+        schema:
+          type: string
+          format: uuid
   /auth/webauthn/credentials:
     get:
       tags:
@@ -748,10 +821,10 @@ paths:
                   description: Maximum 80 characters. Omitted sets an empty name.
                 email:
                   type: string
-                  description: Must be a valid email. Omitted or empty clears the email.
+                  description: Optional email address. Omit or send an empty value to clear.
                 phone:
                   type: string
-                  description: Omitted or empty clears the phone.
+                  description: Optional phone number in E.164 format. Omit or send an empty value to clear.
                 country:
                   type: string
                   description: Exactly 2 characters if sent. Omitted sets an empty value.
@@ -867,8 +940,7 @@ paths:
           description: 'E03: The user does not exist.'
         '409':
           $ref: '#/components/responses/Conflict'
-          description: 'E17: The email is linked to another user. E18: The phone is linked to another user. E16: The username
-            is already in use.'
+          description: 'E16: This username is already taken.'
       security:
       - cookieAuth: []
   /auth/storage-token:
@@ -5015,8 +5087,8 @@ paths:
       tags:
       - Lookups and shared vocabulary
       summary: Search recipients
-      description: 'Searches approved users by exact case-insensitive username or exact normalized full phone number. User
-        prefixes return no result and user responses expose the username, never the profile name. Public pool names retain
+      description: 'Searches approved users by exact case-insensitive username. Phone and email queries return no matches.
+        User prefixes return no result and user responses expose the username, never the profile name. Public pool names retain
         partial matching. This route has an independent caller/IP throttle of one request per second with a burst of 30. Access:
         User or service token.'
       operationId: getRecipients
@@ -5077,6 +5149,35 @@ paths:
       security:
       - cookieAuth: []
       - bearerAuth: []
+  /api/v2/identity/availability:
+    get:
+      tags:
+      - Lookups and shared vocabulary
+      summary: Check username availability
+      description: Only a username can be checked. Additional contact fields are ignored.
+      operationId: getIdentityAvailability
+      security: []
+      parameters:
+      - in: query
+        name: username
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Username availability.
+          content:
+            application/json:
+              example:
+                ok: true
+                description: Identity availability
+                result:
+                  username:
+                    available: true
+        '400':
+          description: Invalid or missing username.
+        '429':
+          description: Too many requests.
   /api/v2/recipients/suggest:
     get:
       tags:
@@ -10069,8 +10170,7 @@ paths:
         required: false
         schema:
           type: string
-        description: Search term. The server searches the name, username, email, phone and address of each account. It does
-          not search country or role.
+        description: Search by name, username or wallet address.
       - name: status
         in: query
         required: false
@@ -10513,10 +10613,10 @@ paths:
                   description: Maximum 80 characters.
                 email:
                   type: string
-                  description: Must be a valid email address. Must be unique across accounts.
+                  description: Optional email address. Omit or send an empty value to clear.
                 phone:
                   type: string
-                  description: Must be unique across accounts.
+                  description: Optional phone number in E.164 format. Omit or send an empty value to clear.
                 country:
                   type: string
                   description: Exactly 2 characters when present.
@@ -10602,8 +10702,7 @@ paths:
           description: 'E03: No user has this address. The description is user not found.'
         '409':
           $ref: '#/components/responses/Conflict'
-          description: 'E16: The username is in use. E17: The email belongs to another account. E18: The phone number belongs
-            to another account.'
+          description: 'E16: This username is already taken.'
       security:
       - cookieAuth: []
   /api/v2/admin/users/{address}/pools:
