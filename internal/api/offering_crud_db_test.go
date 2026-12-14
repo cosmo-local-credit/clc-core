@@ -826,7 +826,7 @@ func TestOfferingItemReadIsPublicAndCacheable(t *testing.T) {
 	offering := offeringFrom(t, result)
 	for _, field := range []string{
 		"id", "voucherId", "voucherAddress", "voucherSymbol", "voucherUoa",
-		"priceInUnitOfAccount", "voucherDecimals",
+		"priceText", "priceInUnitOfAccount", "voucherDecimals",
 		"sellerAddress", "commodityName", "description",
 		"quantity", "unit", "price", "available", "imageUrl", "tags",
 		"createdAt", "updatedAt",
@@ -838,8 +838,8 @@ func TestOfferingItemReadIsPublicAndCacheable(t *testing.T) {
 	if got := offering["voucherUoa"]; got != "KES" {
 		t.Errorf("voucherUoa = %v, want KES", got)
 	}
-	if got := offering["priceInUnitOfAccount"]; got != "18.125" {
-		t.Errorf("priceInUnitOfAccount = %v, want exact 18.125", got)
+	if got := offering["priceInUnitOfAccount"]; got != "7.25" {
+		t.Errorf("priceInUnitOfAccount = %v, want original 7.25", got)
 	}
 }
 
@@ -983,4 +983,67 @@ func voucherMarketKind(t *testing.T, a *API, address string) string {
 	}
 	kind, _ := envelope.Result.Voucher["kind"].(string)
 	return kind
+}
+
+func TestOfferingPriceTextDB(t *testing.T) {
+	a, priv := newOfferingAPI(t)
+	fx, cleanup := seedOfferingFixtures(t, a)
+	defer cleanup()
+	token := offeringToken(t, priv, offeringOwnerAddress, "USER")
+	create := "/api/v2/vouchers/" + fx.ownedAddress + "/offerings"
+	body := func(price string) map[string]any {
+		return offeringBody(map[string]any{"price": nil, "priceText": price})
+	}
+	setValue := func(value, uoa string) {
+		t.Helper()
+		_, err := a.store.Pool().Exec(t.Context(), "UPDATE vouchers SET voucher_value=$2::numeric, voucher_uoa=$3 WHERE id=$1", fx.ownedID, value, uoa)
+		require.NoError(t, err)
+	}
+	check := func(path, price, uoa string) {
+		t.Helper()
+		res, result := offeringRequest(t, a, http.MethodGet, path, "", nil)
+		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+		row := offeringFrom(t, result)
+		require.Equal(t, price, row["priceText"])
+		require.Equal(t, uoa, row["voucherUoa"])
+	}
+
+	res, result := offeringRequest(t, a, http.MethodPost, create, token, body("  100–200  "))
+	require.Equal(t, http.StatusCreated, res.Code, res.Body.String())
+	row := offeringFrom(t, result)
+	require.Nil(t, row["price"])
+	require.Nil(t, row["priceInUnitOfAccount"])
+	require.Equal(t, "100–200", row["priceText"])
+	id, ok := row["id"].(float64)
+	require.True(t, ok)
+	path := offeringItemPath(fx.ownedAddress, uint64(id))
+	legacy := offeringItemPath(fx.ownedAddress, fx.legacyOfferingID)
+	check(path, "100–200", "KES")
+	check(legacy, "7.25", "KES")
+	setValue("4", "KES")
+	check(path, "100–200", "KES")
+	check(legacy, "7.25", "KES")
+	setValue("3", "USD")
+	check(path, "100–200", "USD")
+	check(legacy, "7.25", "USD")
+	_, err := a.store.Pool().Exec(t.Context(), "UPDATE vouchers SET voucher_value=NULL WHERE id=$1", fx.ownedID)
+	require.NoError(t, err)
+	check(path, "100–200", "USD")
+	for _, url := range []string{"/api/v2/marketplace?kinds=offering&q=maize", "/api/v2/offerings?q=maize", create} {
+		response, _ := offeringRequest(t, a, http.MethodGet, url, "", nil)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		require.Contains(t, response.Body.String(), `"priceText":"100–200"`, url)
+		require.Contains(t, response.Body.String(), `"voucherUoa":"USD"`, url)
+	}
+	for _, price := range []string{"From 100", "Free", "قابل للتفاوض", strings.Repeat("元", 64)} {
+		res, _ = offeringRequest(t, a, http.MethodPut, path, token, body(price))
+		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+		check(path, price, "USD")
+	}
+	res, _ = offeringRequest(t, a, http.MethodPut, path, token, offeringBody(nil))
+	require.Equal(t, http.StatusConflict, res.Code, res.Body.String())
+	check(path, strings.Repeat("元", 64), "USD")
+	res, _ = offeringRequest(t, a, http.MethodPut, legacy, token, body("Negotiable"))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	check(legacy, "Negotiable", "USD")
 }

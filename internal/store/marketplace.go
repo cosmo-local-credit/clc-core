@@ -32,6 +32,7 @@ type (
 		VoucherSymbol        *string   `db:"voucher_symbol" json:"voucherSymbol"`
 		VoucherDisplaySymbol *string   `db:"voucher_display_symbol" json:"voucherDisplaySymbol"`
 		VoucherUOA           *string   `db:"voucher_uoa" json:"voucherUoa"`
+		PriceText            *string   `db:"price_text" json:"priceText"`
 		PriceInUnitOfAccount *string   `db:"price_in_unit_of_account" json:"priceInUnitOfAccount"`
 		Unit                 *string   `db:"unit" json:"unit"`
 		PoolCount            *uint64   `db:"pool_count" json:"poolCount"`

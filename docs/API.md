@@ -2017,7 +2017,8 @@ The offering routes return this object. The fields that only `GET /api/v2/offeri
 | `voucherSymbol` | string or null | Native voucher symbol. |
 | `displaySymbol` | string or null | Editable CLC symbol of the voucher. |
 | `voucherUoa` | string or null | Unit of account of the voucher. |
-| `priceInUnitOfAccount` | string or null | `price` multiplied by the voucher value, as decimal text. The value is `null` unless the price, the unit, the voucher value and the unit of account are all set and positive. |
+| `priceText` | string or null | Seller’s display text per unit in `voucherUoa`. Older rows use the original positive `price`. Null means price on request. |
+| `priceInUnitOfAccount` | string or null | Legacy numeric display field. Present for positive numeric prices with a unit and voucher unit of account. |
 | `voucherDecimals` | integer or null | |
 | `voucherImageUrl` | string or null | Only `GET /api/v2/offerings`. |
 | `voucherLocationName` | string or null | Only `GET /api/v2/offerings`. |
@@ -2028,7 +2029,7 @@ The offering routes return this object. The fields that only `GET /api/v2/offeri
 | `quantity` | string | Decimal text. New offerings have `"1"`. |
 | `unit` | string or null | |
 | `frequency` | string or null | |
-| `price` | string or null | Decimal text. |
+| `price` | string or null | Original legacy numeric input. Null for text prices. |
 | `available` | boolean | |
 | `locationName` | string or null | |
 | `geoLat`, `geoLng` | number or null | |
@@ -2048,7 +2049,8 @@ The offering routes return this object. The fields that only `GET /api/v2/offeri
   "voucherName": "Example Voucher",
   "voucherSymbol": "EXV",
   "voucherUoa": "KES",
-  "priceInUnitOfAccount": "50",
+  "priceText": "5",
+  "priceInUnitOfAccount": "5",
   "voucherDecimals": 6,
   "voucherImageUrl": null,
   "voucherLocationName": null,
@@ -2362,7 +2364,7 @@ Row fields:
 | `distanceMeters` | number or null | Set with `nearby=true`. |
 | `tags` | array of string | |
 | `voucherAddress`, `voucherName`, `voucherSymbol`, `voucherDisplaySymbol`, `voucherUoa` | string or null | For an offering row only. |
-| `priceInUnitOfAccount`, `unit` | string or null | For an offering row only. |
+| `priceText`, `priceInUnitOfAccount`, `unit` | string or null | For an offering row only. |
 | `poolCount` | integer or null | For a catalog row only. |
 | `voucherCount` | integer or null | For a pool row and a catalog row. |
 | `relatedKind`, `relatedName`, `relatedSymbol` | string or null | For a Post row, one related voucher or pool summary when available. |
@@ -2396,6 +2398,7 @@ Row fields:
         "voucherName": null,
         "voucherSymbol": null,
         "voucherUoa": null,
+        "priceText": null,
         "priceInUnitOfAccount": null,
         "unit": null,
         "poolCount": null,
@@ -2659,8 +2662,11 @@ Creates an offering for a voucher. The server sets the seller. The seller is the
 | `commodityName` | string | yes | The server trims it. At most 120 characters. |
 | `description` | string | yes | The server trims it. At most 2000 characters. |
 | `unit` | string | yes | The server trims it. At most 32 characters. A value that is not in the unit list becomes a new custom unit. |
-| `price` | string | yes | Plain decimal text, for example `5` or `12.50`. No sign, no exponent and no separator. The value must be above zero. At most 64 characters. |
+| `priceText` | string | yes for current clients | One line of display text up to 64 characters. For example `100–200`, `From 100` or `Free`. |
+| `price` | string | legacy alternative | Positive plain decimal text up to 64 characters. |
 | `imageUrl` | string or null | no | An `http` or `https` URL. An empty string or `null` means no image. |
+
+Supply one price field. The voucher supplies the current unit of account. A change to the voucher’s value or unit leaves the price text unchanged. Display this text alongside the voucher unit of account and the sales unit, for example `100–200 BTN / kg`. Orders quote the text without calculating totals.
 
 Status `201`, description `Offering created`. The `result` is `{"offering": {...}}` (see section 7.1). The response has `Cache-Control: no-store`.
 
@@ -2669,7 +2675,7 @@ Status `201`, description `Offering created`. The `result` is `{"offering": {...
   "commodityName": "Fresh maize",
   "description": "Maize from the village farm",
   "unit": "kg",
-  "price": "5",
+  "priceText": "100–200",
   "imageUrl": "https://example.com/maize.jpg"
 }
 ```
@@ -2699,7 +2705,7 @@ Status `200`, description `Offering updated`. The `result` is `{"offering": {...
 | 401 | `E06` | No valid session. |
 | 403 | `E10` | The caller uses a service token, or is not the owner or an administrator. |
 | 404 | `E03` | The offering does not exist, belongs to another voucher, or is unlisted. |
-| 409 | `E16` | The voucher is retired. |
+| 409 | `E16` | The voucher is retired or a legacy client tried to overwrite a text price. Refresh the app before editing. |
 
 ### 7.12 `DELETE /api/v2/vouchers/:address/offerings/:id`
 

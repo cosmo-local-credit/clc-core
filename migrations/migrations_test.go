@@ -100,6 +100,7 @@ func TestMigrationFiles(t *testing.T) {
 	assert.Contains(t, sqlFiles, "090_regional_resource_moderation.sql")
 	assert.Contains(t, sqlFiles, "091_regional_public_read_views.sql")
 	assert.Contains(t, sqlFiles, "092_optional_account_contacts.sql")
+	assert.Contains(t, sqlFiles, "093_offering_price_text.sql")
 	assert.Contains(t, sqlFiles, "040_editable_vocabulary.sql")
 	assert.Contains(t, sqlFiles, "041_recipient_identities.sql")
 	assert.Contains(t, sqlFiles, "042_recipient_lookup_indexes.sql")
@@ -216,7 +217,8 @@ func TestMigrationFiles(t *testing.T) {
 				name == "089_regional_listing_approval.sql" ||
 				name == "090_regional_resource_moderation.sql" ||
 				name == "091_regional_public_read_views.sql" ||
-				name == "092_optional_account_contacts.sql",
+				name == "092_optional_account_contacts.sql" ||
+				name == "093_offering_price_text.sql",
 			"unexpected migration file %s", name,
 		)
 	}
@@ -318,6 +320,7 @@ func TestMigrationSequenceLoads(t *testing.T) {
 		"090_regional_resource_moderation.sql",
 		"091_regional_public_read_views.sql",
 		"092_optional_account_contacts.sql",
+		"093_offering_price_text.sql",
 	}, files)
 }
 

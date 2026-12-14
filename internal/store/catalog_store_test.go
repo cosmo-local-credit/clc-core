@@ -248,8 +248,8 @@ func TestOfferingWriteQueries(t *testing.T) {
 	// silently filled from a caller's JSON.
 	for _, fragment := range []string{
 		"voucher_id, seller_address, commodity_name, description",
-		"$6::NUMERIC",
-		"VALUES ($1, $2, $3, $4, 1, $5, NULL, $6::NUMERIC, true, NULL, NULL, NULL, $7)",
+		"image_url, price_text",
+		"VALUES ($1, $2, $3, $4, 1, $5, NULL, NULLIF($6::TEXT, '')::NUMERIC, true, NULL, NULL, NULL, $7, NULLIF($8::TEXT, ''))",
 	} {
 		if !strings.Contains(queries.CreateOffering, fragment) {
 			t.Errorf("create-offering must contain %q", fragment)
@@ -266,7 +266,7 @@ func TestOfferingWriteQueries(t *testing.T) {
 			t.Errorf("update-offering must not set %s", forbidden)
 		}
 	}
-	if !strings.Contains(queries.UpdateOffering, "price = $5::NUMERIC") {
+	if !strings.Contains(queries.UpdateOffering, "price = NULLIF($5::TEXT, '')::NUMERIC") || !strings.Contains(queries.UpdateOffering, "price_text = NULLIF($7::TEXT, '')") {
 		t.Error("update-offering must keep the price as decimal text bound to NUMERIC")
 	}
 
