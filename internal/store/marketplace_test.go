@@ -22,7 +22,7 @@ func TestMarketplaceDiscoveryUsesOneStaticNamedQuery(t *testing.T) {
 		"catalog_tags",
 		"distance_meters",
 		"facet_counts",
-		"price_in_unit_of_account",
+		"price_in_unit_of_account", "AS price_text",
 	} {
 		if !strings.Contains(queries.ListMarketplace, fragment) {
 			t.Errorf("marketplace query missing %q", fragment)

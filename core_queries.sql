@@ -2234,9 +2234,9 @@ ORDER BY id DESC;
 SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     COALESCE(v.display_name, v.name) AS voucher_name, v.symbol AS voucher_symbol, v.display_symbol,
     v.voucher_uoa AS voucher_uoa,
+    COALESCE(o.price_text, CASE WHEN o.price > 0 THEN o.price::TEXT END) AS price_text,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
-        AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL THEN o.price::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals,
     o.seller_address, o.commodity_name, o.description,
     o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2256,9 +2256,9 @@ LIMIT $1;
 SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     COALESCE(v.display_name, v.name) AS voucher_name, v.symbol AS voucher_symbol, v.display_symbol,
     v.voucher_uoa AS voucher_uoa,
+    COALESCE(o.price_text, CASE WHEN o.price > 0 THEN o.price::TEXT END) AS price_text,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
-        AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL THEN o.price::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals,
     o.seller_address, o.commodity_name, o.description,
     o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2280,9 +2280,9 @@ SELECT * FROM (
     SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
         COALESCE(v.display_name, v.name) AS voucher_name, v.symbol AS voucher_symbol, v.display_symbol,
         v.voucher_uoa AS voucher_uoa,
+        COALESCE(o.price_text, CASE WHEN o.price > 0 THEN o.price::TEXT END) AS price_text,
         CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
-            AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-            THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+            AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL THEN o.price::TEXT END AS price_in_unit_of_account,
         v.decimals AS voucher_decimals,
         o.seller_address, o.commodity_name, o.description,
         o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2305,9 +2305,9 @@ ORDER BY id DESC;
 SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     COALESCE(v.display_name, v.name) AS voucher_name, v.symbol AS voucher_symbol, v.display_symbol,
     v.voucher_uoa AS voucher_uoa,
+    COALESCE(o.price_text, CASE WHEN o.price > 0 THEN o.price::TEXT END) AS price_text,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
-        AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL THEN o.price::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals,
     o.seller_address, o.commodity_name, o.description,
     o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2328,9 +2328,9 @@ LIMIT $2;
 SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     COALESCE(v.display_name, v.name) AS voucher_name, v.symbol AS voucher_symbol, v.display_symbol,
     v.voucher_uoa AS voucher_uoa,
+    COALESCE(o.price_text, CASE WHEN o.price > 0 THEN o.price::TEXT END) AS price_text,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
-        AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL THEN o.price::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals,
     o.seller_address, o.commodity_name, o.description,
     o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2352,9 +2352,9 @@ SELECT * FROM (
     SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
         COALESCE(v.display_name, v.name) AS voucher_name, v.symbol AS voucher_symbol, v.display_symbol,
         v.voucher_uoa AS voucher_uoa,
+        COALESCE(o.price_text, CASE WHEN o.price > 0 THEN o.price::TEXT END) AS price_text,
         CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
-            AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-            THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+            AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL THEN o.price::TEXT END AS price_in_unit_of_account,
         v.decimals AS voucher_decimals,
         o.seller_address, o.commodity_name, o.description,
         o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2382,9 +2382,9 @@ ORDER BY id DESC;
 SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     COALESCE(v.display_name, v.name) AS voucher_name, v.symbol AS voucher_symbol, v.display_symbol,
     v.voucher_uoa AS voucher_uoa,
+    COALESCE(o.price_text, CASE WHEN o.price > 0 THEN o.price::TEXT END) AS price_text,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
-        AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL THEN o.price::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals,
     o.seller_address, o.commodity_name, o.description,
     o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2407,9 +2407,9 @@ LIMIT $2;
 SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     COALESCE(v.display_name, v.name) AS voucher_name, v.symbol AS voucher_symbol, v.display_symbol,
     v.voucher_uoa AS voucher_uoa,
+    COALESCE(o.price_text, CASE WHEN o.price > 0 THEN o.price::TEXT END) AS price_text,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
-        AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL THEN o.price::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals,
     o.seller_address, o.commodity_name, o.description,
     o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2434,9 +2434,9 @@ SELECT * FROM (
     SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
         COALESCE(v.display_name, v.name) AS voucher_name, v.symbol AS voucher_symbol, v.display_symbol,
         v.voucher_uoa AS voucher_uoa,
+        COALESCE(o.price_text, CASE WHEN o.price > 0 THEN o.price::TEXT END) AS price_text,
         CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
-            AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-            THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+            AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL THEN o.price::TEXT END AS price_in_unit_of_account,
         v.decimals AS voucher_decimals,
         o.seller_address, o.commodity_name, o.description,
         o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2473,9 +2473,9 @@ ORDER BY id DESC;
 SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     COALESCE(v.display_name, v.name) AS voucher_name, v.symbol AS voucher_symbol, v.display_symbol,
     v.voucher_uoa AS voucher_uoa,
+    COALESCE(o.price_text, CASE WHEN o.price > 0 THEN o.price::TEXT END) AS price_text,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
-        AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL THEN o.price::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals,
     o.seller_address, o.commodity_name, o.description,
     o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2497,9 +2497,9 @@ WHERE lower(v.address) = lower($1) AND o.id = $2 AND o.available AND v.active AN
 SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     COALESCE(v.display_name, v.name) AS voucher_name, v.symbol AS voucher_symbol, v.display_symbol,
     v.voucher_uoa AS voucher_uoa,
+    COALESCE(o.price_text, CASE WHEN o.price > 0 THEN o.price::TEXT END) AS price_text,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
-        AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL THEN o.price::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals,
     o.seller_address, o.commodity_name, o.description,
     o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2567,9 +2567,9 @@ WITH candidates AS MATERIALIZED (
 SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     COALESCE(v.display_name, v.name) AS voucher_name, v.symbol AS voucher_symbol, v.display_symbol,
     v.voucher_uoa AS voucher_uoa,
+    COALESCE(o.price_text, CASE WHEN o.price > 0 THEN o.price::TEXT END) AS price_text,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
-        AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL THEN o.price::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals, v.icon_url AS voucher_image_url,
     v.location_name AS voucher_location_name, v.geo_lat AS voucher_geo_lat,
     v.geo_lng AS voucher_geo_lng, o.seller_address, o.commodity_name,
@@ -2641,9 +2641,9 @@ WITH candidates AS MATERIALIZED (
 SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     COALESCE(v.display_name, v.name) AS voucher_name, v.symbol AS voucher_symbol, v.display_symbol,
     v.voucher_uoa AS voucher_uoa,
+    COALESCE(o.price_text, CASE WHEN o.price > 0 THEN o.price::TEXT END) AS price_text,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
-        AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL THEN o.price::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals, v.icon_url AS voucher_image_url,
     v.location_name AS voucher_location_name, v.geo_lat AS voucher_geo_lat,
     v.geo_lng AS voucher_geo_lng, o.seller_address, o.commodity_name,
@@ -2719,9 +2719,9 @@ WITH candidates AS MATERIALIZED (
 SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     COALESCE(v.display_name, v.name) AS voucher_name, v.symbol AS voucher_symbol, v.display_symbol,
     v.voucher_uoa AS voucher_uoa,
+    COALESCE(o.price_text, CASE WHEN o.price > 0 THEN o.price::TEXT END) AS price_text,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
-        AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL THEN o.price::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals, v.icon_url AS voucher_image_url,
     v.location_name AS voucher_location_name, v.geo_lat AS voucher_geo_lat,
     v.geo_lng AS voucher_geo_lng, o.seller_address, o.commodity_name,
@@ -2805,24 +2805,23 @@ INNER JOIN offering_tags ot ON ot.offering_id=c.id GROUP BY ot.tag_value;
 -- Returning owner_address and active lets one round trip answer 404 (no such
 -- voucher), 409 (retired) and 403 (not the owner).
 --name: lock-voucher-for-offering-create
-SELECT id, owner_address, active,
-       CASE WHEN voucher_value > 0 THEN voucher_uoa END AS price_uoa
+SELECT id, owner_address, active
 FROM vouchers
 WHERE lower(address) = lower($1)
 FOR UPDATE;
 
--- Lock the parent before the offering so a revaluation cannot race an edit.
--- The shared parent lock still allows independent edits on the same voucher.
+-- Update and delete authorize against the offering's parent voucher. FOR UPDATE
+-- OF o locks the offering without locking the voucher: two sellers editing two
+-- offerings on one voucher must not serialize against each other.
 --
 -- The join to the named address is what makes an id belonging to another voucher
 -- a 404 rather than a cross-parent write.
 --name: lock-offering-voucher-owner
-SELECT o.id, o.voucher_id, o.available, v.owner_address, v.active,
-       CASE WHEN v.voucher_value > 0 THEN v.voucher_uoa END AS price_uoa
-FROM vouchers v
-INNER JOIN offerings o ON v.id = o.voucher_id
+SELECT o.id, o.voucher_id, o.available, v.owner_address, v.active, o.price_text IS NOT NULL AS has_price_text
+FROM offerings o
+INNER JOIN vouchers v ON v.id = o.voucher_id
 WHERE o.id = $1 AND lower(v.address) = lower($2)
-FOR SHARE OF v FOR UPDATE OF o;
+FOR UPDATE OF o;
 
 -- The five product fields a caller owns, plus the compatibility values the legacy
 -- import columns still require. quantity is 1 because the column is NOT NULL and
@@ -2832,12 +2831,10 @@ FOR SHARE OF v FOR UPDATE OF o;
 --name: create-offering
 INSERT INTO offerings (
     voucher_id, seller_address, commodity_name, description,
-    quantity, unit, price, price_in_unit_of_account, image_url
+    quantity, unit, frequency, price, available,
+    location_name, geo_lat, geo_lng, image_url, price_text
 )
-SELECT v.id, $2, $3, $4, 1, $5,
-       CASE WHEN $8::BOOLEAN THEN offering_voucher_amount($6::NUMERIC, v.voucher_value) ELSE $6::NUMERIC END,
-       CASE WHEN $8::BOOLEAN THEN $6::NUMERIC END, $7
-FROM vouchers v WHERE v.id = $1
+VALUES ($1, $2, $3, $4, 1, $5, NULL, NULLIF($6::TEXT, '')::NUMERIC, true, NULL, NULL, NULL, $7, NULLIF($8::TEXT, ''))
 RETURNING id;
 
 -- Assign-all editing of the product fields only. voucher_id, seller_address,
@@ -2845,15 +2842,14 @@ RETURNING id;
 -- immutable relationship, provenance, or legacy import data, not offering
 -- content. available is absent too -- unlisting is DELETE, not an edit.
 --name: update-offering
-UPDATE offerings o
+UPDATE offerings
 SET commodity_name = $2,
     description = $3,
     unit = $4,
-    price = CASE WHEN $7::BOOLEAN THEN offering_voucher_amount($5::NUMERIC, v.voucher_value) ELSE $5::NUMERIC END,
-    price_in_unit_of_account = CASE WHEN $7::BOOLEAN THEN $5::NUMERIC
-                                    WHEN $5::NUMERIC = o.price THEN o.price_in_unit_of_account END,
+    price = NULLIF($5::TEXT, '')::NUMERIC,
+    price_text = NULLIF($7::TEXT, ''),
     image_url = $6
-FROM vouchers v WHERE o.id = $1 AND v.id = o.voucher_id;
+WHERE id = $1;
 
 --name: delete-offering-tags
 DELETE FROM offering_tags WHERE offering_id=$1;
@@ -4231,9 +4227,9 @@ WITH raw AS MATERIALIZED (
         COALESCE(ot.tags,ARRAY[]::TEXT[]) AS tags,
         v.address AS voucher_address,COALESCE(v.display_name,v.name,v.address) AS voucher_name,
         v.symbol AS voucher_symbol,v.voucher_uoa,
-        CASE WHEN o.price>0 AND NULLIF(BTRIM(o.unit),'') IS NOT NULL
-                  AND v.voucher_value>0 AND NULLIF(BTRIM(v.voucher_uoa),'') IS NOT NULL
-             THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        COALESCE(o.price_text, CASE WHEN o.price > 0 THEN o.price::TEXT END) AS price_text,
+        CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
+            AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL THEN o.price::TEXT END AS price_in_unit_of_account,
 	        o.unit,NULL::BIGINT AS pool_count,NULL::BIGINT AS voucher_count,
 	        NULL::TEXT AS related_kind,NULL::TEXT AS related_name,NULL::TEXT AS related_symbol,
         o.created_at,o.updated_at,
@@ -4260,7 +4256,7 @@ WITH raw AS MATERIALIZED (
         'voucher'::TEXT AS voucher_kind,
         v.location_name,v.geo_lat::FLOAT8,v.geo_lng::FLOAT8,
         COALESCE(vt.tags,ARRAY[]::TEXT[]),
-	        NULL,NULL,NULL,NULL,NULL,NULL,NULL::BIGINT,NULL::BIGINT,
+	        NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL::BIGINT,NULL::BIGINT,
 	        NULL::TEXT,NULL::TEXT,NULL::TEXT,
         v.created_at,v.updated_at,
         lower(COALESCE(v.display_name,v.name,v.address)),
@@ -4296,7 +4292,7 @@ WITH raw AS MATERIALIZED (
         NULL::TEXT,NULL::TEXT,NULL::TEXT,
         p.location_name,p.geo_lat::FLOAT8,p.geo_lng::FLOAT8,
         COALESCE(ptags.tags,ARRAY[]::TEXT[]),
-        NULL,NULL,NULL,NULL,NULL,NULL,NULL::BIGINT,
+        NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL::BIGINT,
 	        (SELECT count(*) FROM pool_tokens x JOIN vouchers v ON v.id=x.voucher_id WHERE x.pool_id=p.id AND x.is_allowed AND v.active AND v.listing_status = 'approved')::BIGINT,
 	        NULL::TEXT,NULL::TEXT,NULL::TEXT,
         p.created_at,p.updated_at,
@@ -4322,7 +4318,7 @@ WITH raw AS MATERIALIZED (
         w.image_url,w.marker_icon,w.marker_color,NULL::TEXT,
         w.location_name,w.geo_lat::FLOAT8,w.geo_lng::FLOAT8,
         COALESCE(wtags.tags,ARRAY[]::TEXT[]),
-	        NULL,NULL,NULL,NULL,NULL,NULL,NULL::BIGINT,NULL::BIGINT,
+	        NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL::BIGINT,NULL::BIGINT,
 	        NULL::TEXT,NULL::TEXT,NULL::TEXT,
         w.created_at,w.updated_at,lower(w.name),
         lower(concat_ws(' ',w.name,w.description,w.location_name,array_to_string(wtags.tags,' '))),
@@ -4351,7 +4347,7 @@ WITH raw AS MATERIALIZED (
         NULL::TEXT,NULL::TEXT,NULL::TEXT,
         c.location_name,c.geo_lat::FLOAT8,c.geo_lng::FLOAT8,
         COALESCE(ctags.tags,ARRAY[]::TEXT[]),
-        NULL,NULL,NULL,NULL,NULL,NULL,
+        NULL,NULL,NULL,NULL,NULL,NULL,NULL,
         (SELECT count(*) FROM catalog_pools cp JOIN pools visible_pool ON visible_pool.id=cp.pool_id AND (visible_pool.active AND visible_pool.listing_status = 'approved') WHERE cp.catalog_id=c.id)::BIGINT,
 	        (SELECT count(*) FROM catalog_vouchers cv JOIN vouchers v ON v.id=cv.voucher_id WHERE cv.catalog_id=c.id AND v.active AND v.listing_status = 'approved')::BIGINT,
 	        NULL::TEXT,NULL::TEXT,NULL::TEXT,
@@ -4376,7 +4372,7 @@ WITH raw AS MATERIALIZED (
 	        CASE WHEN left(r.image_url,8) ~* '^https?://' THEN r.image_url END,
 	        r.marker_icon,r.marker_color,NULL::TEXT,NULL::TEXT,
 	        r.geo_lat::FLOAT8,r.geo_lng::FLOAT8,COALESCE(rtags.tags,ARRAY[]::TEXT[]),
-	        NULL,NULL,NULL,NULL,NULL,NULL,NULL::BIGINT,NULL::BIGINT,
+	        NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL::BIGINT,NULL::BIGINT,
 	        CASE WHEN related_voucher.name IS NOT NULL THEN 'voucher'::TEXT
 	             WHEN related_pool.name IS NOT NULL THEN 'pool'::TEXT END,
 	        COALESCE(related_voucher.name,related_pool.name),
@@ -4503,7 +4499,7 @@ WITH raw AS MATERIALIZED (
 SELECT kind,id,chain_id,address,name,description,symbol,image_url,marker_icon,marker_color,voucher_kind,location_name,geo_lat,geo_lng,
     distance_meters,tags,voucher_address,voucher_name,voucher_symbol,voucher_uoa,
     display_symbol,voucher_display_symbol,related_display_symbol,
-	    price_in_unit_of_account,unit,pool_count,voucher_count,related_kind,related_name,related_symbol,
+	    price_text,price_in_unit_of_account,unit,pool_count,voucher_count,related_kind,related_name,related_symbol,
 	    rank,created_at,updated_at,
     CASE WHEN $20::BOOLEAN THEN COALESCE((
         SELECT jsonb_agg(jsonb_build_object('tag',tag,'count',count) ORDER BY tag)

@@ -549,19 +549,15 @@ type (
 	// route and the seller is server-selected from the locked voucher owner, so
 	// there is no field here for a caller to try.
 	//
-	// Use priceInUnitOfAccount with voucherUoa, or legacy price in vouchers.
-	// Prices are strings because PostgreSQL NUMERIC holds decimals a float64
-	// silently rounds. The regexp admits plain decimal text only -- no exponent,
-	// no thousands separator, no sign -- and the handler rejects zero, which the
-	// pattern cannot express.
+	// PriceText is one display line in the parent voucher's current unit.
+	// Legacy clients can still supply Price as a positive plain decimal.
 	OfferingWriteRequest struct {
-		CommodityName        string  `json:"commodityName" validate:"required,max=120"`
-		Description          string  `json:"description"   validate:"required,max=2000"`
-		Unit                 string  `json:"unit"          validate:"required,max=32"`
-		Price                string  `json:"price,omitempty" validate:"omitempty,max=64"`
-		PriceInUnitOfAccount string  `json:"priceInUnitOfAccount,omitempty" validate:"omitempty,max=64"`
-		VoucherUOA           string  `json:"voucherUoa,omitempty" validate:"omitempty,max=32"`
-		ImageURL             *string `json:"imageUrl,omitempty"`
+		CommodityName string  `json:"commodityName" validate:"required,max=120"`
+		Description   string  `json:"description"   validate:"required,max=2000"`
+		Unit          string  `json:"unit"          validate:"required,max=32"`
+		Price         string  `json:"price,omitempty" validate:"omitempty,max=64"`
+		PriceText     string  `json:"priceText,omitempty" validate:"omitempty,max=64"`
+		ImageURL      *string `json:"imageUrl,omitempty"`
 		// nil preserves tags on update for older clients; a present empty array
 		// explicitly clears them.
 		Tags *[]string `json:"tags,omitempty" validate:"omitempty,max=12"`

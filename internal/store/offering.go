@@ -18,6 +18,7 @@ type (
 		VoucherSymbol         *string   `db:"voucher_symbol"   json:"voucherSymbol"`
 		DisplaySymbol         *string   `db:"display_symbol" json:"displaySymbol"`
 		VoucherUOA            *string   `db:"voucher_uoa"      json:"voucherUoa"`
+		PriceText             *string   `db:"price_text" json:"priceText"`
 		PriceInUnitOfAccount  *string   `db:"price_in_unit_of_account" json:"priceInUnitOfAccount"`
 		VoucherDecimals       *int32    `db:"voucher_decimals"      json:"voucherDecimals"`
 		VoucherImageURL       *string   `db:"voucher_image_url"     json:"voucherImageUrl"`
@@ -59,9 +60,9 @@ type (
 		Unit          string
 		// Plain decimal text all the way to NUMERIC. Never a float64: the column
 		// holds values float64 silently rounds.
-		Price    string
-		PriceUOA string // Empty for legacy voucher quantities.
-		ImageURL *string
+		Price     string
+		PriceText string // Displayed verbatim with the parent voucher unit.
+		ImageURL  *string
 		// nil preserves existing tags; a non-nil empty slice clears them.
 		Tags *[]string
 	}
@@ -71,7 +72,6 @@ type (
 		ID           uint64  `db:"id"`
 		OwnerAddress *string `db:"owner_address"`
 		Active       bool    `db:"active"`
-		PriceUOA     *string `db:"price_uoa"`
 	}
 
 	// OfferingParent is the locked offering plus the voucher facts that decide
@@ -82,7 +82,7 @@ type (
 		Available    bool    `db:"available"`
 		OwnerAddress *string `db:"owner_address"`
 		Active       bool    `db:"active"`
-		PriceUOA     *string `db:"price_uoa"`
+		HasPriceText bool    `db:"has_price_text"`
 	}
 )
 
@@ -234,7 +234,7 @@ func (pg *Pg) CreateOffering(
 		offering.Unit,
 		offering.Price,
 		offering.ImageURL,
-		offering.PriceUOA != "",
+		offering.PriceText,
 	).Scan(&id)
 	return id, err
 }
@@ -250,7 +250,7 @@ func (pg *Pg) UpdateOffering(ctx context.Context, tx pgx.Tx, id uint64, offering
 		offering.Unit,
 		offering.Price,
 		offering.ImageURL,
-		offering.PriceUOA != "",
+		offering.PriceText,
 	)
 	return err
 }

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/cosmo-local-credit/clc-core/internal/store"
 	apiresp "github.com/cosmo-local-credit/clc-core/pkg/api"
@@ -137,9 +138,6 @@ func (a *API) voucherOfferingCreateHandler(c *echo.Context) error {
 			return handleResourceLimitError(c, err)
 		}
 	}
-	if write.PriceUOA != "" && (voucher.PriceUOA == nil || *voucher.PriceUOA != write.PriceUOA) {
-		return handleConflictError(c, "voucher unit of account changed or has no value; refresh the voucher")
-	}
 	unit, handled, err := a.ensureOfferingUnit(c, tx, write.Unit)
 	if handled || err != nil {
 		return err
@@ -204,8 +202,10 @@ func (a *API) voucherOfferingUpdateHandler(c *echo.Context) error {
 	if handled || err != nil {
 		return err
 	}
-	if write.PriceUOA != "" && (parent.PriceUOA == nil || *parent.PriceUOA != write.PriceUOA) {
-		return handleConflictError(c, "voucher unit of account changed or has no value; refresh the voucher")
+	// The offering is locked. An old assign-all form cannot overwrite a
+	// description such as "From 100" with a numeric placeholder.
+	if parent.HasPriceText && write.PriceText == "" {
+		return handleConflictError(c, "refresh the app to edit this offer's price")
 	}
 	unit, handled, err := a.ensureOfferingUnit(c, tx, write.Unit)
 	if handled || err != nil {
@@ -382,28 +382,28 @@ func (a *API) bindOfferingWrite(c *echo.Context) (store.OfferingWrite, bool, err
 	req.Description = strings.TrimSpace(req.Description)
 	req.Unit = strings.TrimSpace(req.Unit)
 	req.Price = strings.TrimSpace(req.Price)
-	req.PriceInUnitOfAccount = strings.TrimSpace(req.PriceInUnitOfAccount)
-	req.VoucherUOA = strings.TrimSpace(req.VoucherUOA)
-	if req.PriceInUnitOfAccount != "" || req.VoucherUOA != "" {
-		if req.Price != "" || req.VoucherUOA == "" || req.PriceInUnitOfAccount == "" {
-			return store.OfferingWrite{}, true, offeringValidationError(c,
-				"supply priceInUnitOfAccount with voucherUoa, or price in vouchers")
-		}
-		req.Price = req.PriceInUnitOfAccount
+	if strings.IndexFunc(req.PriceText, func(r rune) bool {
+		return unicode.IsControl(r) || r == '\u2028' || r == '\u2029'
+	}) >= 0 {
+		return store.OfferingWrite{}, true, offeringValidationError(c, "priceText must be a single line")
+	}
+	req.PriceText = strings.TrimSpace(req.PriceText)
+	if (req.PriceText == "") == (req.Price == "") {
+		return store.OfferingWrite{}, true, offeringValidationError(c, "supply either priceText or a legacy price")
 	}
 
 	if err := c.Validate(req); err != nil {
 		return store.OfferingWrite{}, true, a.handleValidateError(c, err)
 	}
 
-	if !offeringPricePattern.MatchString(req.Price) {
+	if req.Price != "" && !offeringPricePattern.MatchString(req.Price) {
 		return store.OfferingWrite{}, true, offeringValidationError(c,
 			"price must be plain decimal text without an exponent or separators")
 	}
 	// Zero is a well-formed decimal and not a price. The pattern cannot say so,
 	// and trimming leading zeros to compare would be a numeric parse by another
 	// name, so the check is textual.
-	if strings.Trim(strings.ReplaceAll(req.Price, ".", ""), "0") == "" {
+	if req.Price != "" && strings.Trim(strings.ReplaceAll(req.Price, ".", ""), "0") == "" {
 		return store.OfferingWrite{}, true, offeringValidationError(c, "price must be greater than zero")
 	}
 
@@ -426,7 +426,7 @@ func (a *API) bindOfferingWrite(c *echo.Context) (store.OfferingWrite, bool, err
 		Description:   req.Description,
 		Unit:          req.Unit,
 		Price:         req.Price,
-		PriceUOA:      req.VoucherUOA,
+		PriceText:     req.PriceText,
 		ImageURL:      imageURL,
 		Tags:          tags,
 	}, false, nil

@@ -74,7 +74,7 @@
     },
     {
       "name": "Regions",
-      "description": "Global administration of regional boundaries and assignments, and private reads of a regional operator\u2019s assignments."
+      "description": "Global administration of regional boundaries and assignments, and private reads of a regional operator’s assignments."
     }
   ],
   "paths": {
@@ -2012,17 +2012,13 @@
                   "price": {
                     "type": "string",
                     "maxLength": 64,
-                    "description": "Legacy positive decimal quantity in vouchers per item."
+                    "description": "Legacy positive decimal price per item."
                   },
-                  "priceInUnitOfAccount": {
+                  "priceText": {
                     "type": "string",
+                    "minLength": 1,
                     "maxLength": 64,
-                    "description": "Positive decimal price per item in the voucher unit of account."
-                  },
-                  "voucherUoa": {
-                    "type": "string",
-                    "maxLength": 32,
-                    "description": "Current unit of account for the voucher."
+                    "description": "One line of seller text per sales unit in the current voucher unit of account."
                   },
                   "imageUrl": {
                     "type": [
@@ -2051,32 +2047,12 @@
                   {
                     "required": [
                       "price"
-                    ],
-                    "not": {
-                      "anyOf": [
-                        {
-                          "required": [
-                            "priceInUnitOfAccount"
-                          ]
-                        },
-                        {
-                          "required": [
-                            "voucherUoa"
-                          ]
-                        }
-                      ]
-                    }
+                    ]
                   },
                   {
                     "required": [
-                      "priceInUnitOfAccount",
-                      "voucherUoa"
-                    ],
-                    "not": {
-                      "required": [
-                        "price"
-                      ]
-                    }
+                      "priceText"
+                    ]
                   }
                 ]
               }
@@ -2132,7 +2108,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "E16: The voucher is retired, the unit of account changed, or the voucher has no positive value for the submitted unit price."
+            "description": "E16: The voucher is retired."
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests",
@@ -2272,17 +2248,13 @@
                   "price": {
                     "type": "string",
                     "maxLength": 64,
-                    "description": "Legacy positive decimal quantity in vouchers per item."
+                    "description": "Legacy positive decimal price per item."
                   },
-                  "priceInUnitOfAccount": {
+                  "priceText": {
                     "type": "string",
+                    "minLength": 1,
                     "maxLength": 64,
-                    "description": "Positive decimal price per item in the voucher unit of account."
-                  },
-                  "voucherUoa": {
-                    "type": "string",
-                    "maxLength": 32,
-                    "description": "Current unit of account for the voucher."
+                    "description": "One line of seller text per sales unit in the current voucher unit of account."
                   },
                   "imageUrl": {
                     "type": [
@@ -2311,32 +2283,12 @@
                   {
                     "required": [
                       "price"
-                    ],
-                    "not": {
-                      "anyOf": [
-                        {
-                          "required": [
-                            "priceInUnitOfAccount"
-                          ]
-                        },
-                        {
-                          "required": [
-                            "voucherUoa"
-                          ]
-                        }
-                      ]
-                    }
+                    ]
                   },
                   {
                     "required": [
-                      "priceInUnitOfAccount",
-                      "voucherUoa"
-                    ],
-                    "not": {
-                      "required": [
-                        "price"
-                      ]
-                    }
+                      "priceText"
+                    ]
                   }
                 ]
               }
@@ -2392,7 +2344,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "E16: The voucher is retired, the unit of account changed, or the voucher has no positive value for the submitted unit price."
+            "description": "E16: The voucher is retired or a legacy client tried to overwrite a text price. Refresh the app before editing."
           }
         },
         "security": [
@@ -3756,12 +3708,19 @@
                                 ],
                                 "description": "For an offering row only."
                               },
+                              "priceText": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "Display text or the original positive legacy price in voucherUoa."
+                              },
                               "priceInUnitOfAccount": {
                                 "type": [
                                   "string",
                                   "null"
                                 ],
-                                "description": "For an offering row only."
+                                "description": "Legacy numeric price when both units are present."
                               },
                               "unit": {
                                 "type": [
@@ -3873,6 +3832,7 @@
                         "voucherName": null,
                         "voucherSymbol": null,
                         "voucherUoa": null,
+                        "priceText": null,
                         "priceInUnitOfAccount": null,
                         "unit": null,
                         "poolCount": null,
@@ -21994,7 +21954,7 @@
           "Regions"
         ],
         "summary": "Get my active regional assignments",
-        "description": "Returns only the caller\u2019s currently assigned regions. Access: User session.",
+        "description": "Returns only the caller’s currently assigned regions. Access: User session.",
         "operationId": "getRegionsMe",
         "responses": {
           "200": {
@@ -23280,12 +23240,19 @@
             ],
             "description": "Unit of account of the voucher."
           },
+          "priceText": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display text or the original positive legacy price in voucherUoa."
+          },
           "priceInUnitOfAccount": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Price per item in voucherUoa, as decimal text. Null when no usable price, unit or valuation is available."
+            "description": "Legacy numeric price when both units are present."
           },
           "voucherDecimals": {
             "type": [
@@ -23353,7 +23320,7 @@
               "string",
               "null"
             ],
-            "description": "Voucher quantity per item as decimal text. A repeating equivalent is approximate."
+            "description": "Original legacy numeric input. Null for text prices."
           },
           "available": {
             "type": "boolean"

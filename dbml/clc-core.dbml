@@ -612,8 +612,8 @@ Table "offerings" {
   "quantity" numeric [not null]
   "unit" text
   "frequency" text
-  "price" numeric [note: 'Voucher quantity per unit']
-  "price_in_unit_of_account" numeric [note: 'Exact Offer price. Legacy rows derive it from price and voucher_value.']
+  "price" numeric [note: 'Legacy numeric price']
+  "price_text" text [note: 'One line in the parent voucher unit of account, up to 64 characters.']
   "available" bool [not null, default: true]
   "location_name" text
   "geo_lat" float8
@@ -624,7 +624,7 @@ Table "offerings" {
 
   Checks {
     `seller_address ~ '^0x[0-9a-fA-F]{40}$'::text` [name: 'offerings_seller_format']
-    `price_in_unit_of_account > 0` [name: 'offerings_account_price_positive']
+    `price_text IS NULL OR (char_length(price_text) BETWEEN 1 AND 64 AND btrim(price_text) <> '' AND price_text !~ '[[:cntrl:]]' AND price_text !~ U&'[\2028\2029]')` [name: 'offerings_price_text_valid']
     `price IS NULL OR price >= 0` [name: 'offerings_price_nonneg']
     `quantity >= 0` [name: 'offerings_quantity_nonneg']
     `((geo_lat IS NULL) = (geo_lng IS NULL)) AND (geo_lat IS NULL OR geo_lat BETWEEN -90 AND 90) AND (geo_lng IS NULL OR geo_lng BETWEEN -180 AND 180)` [name: 'offerings_geo_valid']

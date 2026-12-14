@@ -237,8 +237,8 @@ func TestOfferingWriteQueries(t *testing.T) {
 	}
 	// FOR UPDATE OF o, not a bare FOR UPDATE: two sellers editing two offerings on
 	// one voucher must not serialize against each other.
-	if !strings.Contains(queries.LockOfferingVoucherOwner, "FOR SHARE OF v FOR UPDATE OF o") {
-		t.Error("lock-offering-voucher-owner must share-lock the rate and exclusively lock the offering")
+	if !strings.Contains(queries.LockOfferingVoucherOwner, "FOR UPDATE OF o") {
+		t.Error("lock-offering-voucher-owner must lock only the offering")
 	}
 	if !strings.Contains(queries.LockOfferingVoucherOwner, "lower(v.address) = lower($2)") {
 		t.Error("lock-offering-voucher-owner must make a cross-voucher id a miss")
@@ -248,11 +248,8 @@ func TestOfferingWriteQueries(t *testing.T) {
 	// silently filled from a caller's JSON.
 	for _, fragment := range []string{
 		"voucher_id, seller_address, commodity_name, description",
-		"quantity, unit, price, price_in_unit_of_account, image_url",
-		"SELECT v.id, $2, $3, $4, 1, $5,",
-		"CASE WHEN $8::BOOLEAN THEN offering_voucher_amount($6::NUMERIC, v.voucher_value) ELSE $6::NUMERIC END",
-		"CASE WHEN $8::BOOLEAN THEN $6::NUMERIC END, $7",
-		"FROM vouchers v WHERE v.id = $1",
+		"image_url, price_text",
+		"VALUES ($1, $2, $3, $4, 1, $5, NULL, NULLIF($6::TEXT, '')::NUMERIC, true, NULL, NULL, NULL, $7, NULLIF($8::TEXT, ''))",
 	} {
 		if !strings.Contains(queries.CreateOffering, fragment) {
 			t.Errorf("create-offering must contain %q", fragment)
@@ -269,15 +266,8 @@ func TestOfferingWriteQueries(t *testing.T) {
 			t.Errorf("update-offering must not set %s", forbidden)
 		}
 	}
-	for _, fragment := range []string{
-		"price = CASE WHEN $7::BOOLEAN THEN offering_voucher_amount($5::NUMERIC, v.voucher_value) ELSE $5::NUMERIC END",
-		"price_in_unit_of_account = CASE WHEN $7::BOOLEAN THEN $5::NUMERIC",
-		"WHEN $5::NUMERIC = o.price THEN o.price_in_unit_of_account END",
-		"FROM vouchers v WHERE o.id = $1 AND v.id = o.voucher_id",
-	} {
-		if !strings.Contains(queries.UpdateOffering, fragment) {
-			t.Errorf("update-offering must contain %q", fragment)
-		}
+	if !strings.Contains(queries.UpdateOffering, "price = NULLIF($5::TEXT, '')::NUMERIC") || !strings.Contains(queries.UpdateOffering, "price_text = NULLIF($7::TEXT, '')") {
+		t.Error("update-offering must keep the price as decimal text bound to NUMERIC")
 	}
 
 	// Delete is an unlist. A physical DELETE would lose the Sarafu source_id a

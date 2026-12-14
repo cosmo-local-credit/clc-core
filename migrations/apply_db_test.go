@@ -273,7 +273,7 @@ func originalRegionalMigrations(t *testing.T) fs.FS {
 	return legacy
 }
 
-func TestOfferingUnitPriceUpgradeDB(t *testing.T) {
+func TestOfferingPriceTextUpgradeDB(t *testing.T) {
 	ctx, conn := migrationTestDB(t, true)
 	m := migrationTestMigrator(t, ctx, conn, os.DirFS("."))
 	require.NoError(t, m.MigrateTo(ctx, 92))
@@ -292,16 +292,23 @@ func TestOfferingUnitPriceUpgradeDB(t *testing.T) {
 		var quantity string
 		var price *string
 		require.NoError(t, conn.QueryRow(ctx, `
-			SELECT price::text, price_in_unit_of_account::text FROM offerings WHERE voucher_id=$1`, id).Scan(&quantity, &price))
+			SELECT price::text, price_text FROM offerings WHERE voucher_id=$1`, id).Scan(&quantity, &price))
 		require.Equal(t, amount, quantity)
 		require.Equal(t, unitPrice, price)
 	}
 	check("50", nil)
 	_, err = conn.Exec(ctx, "UPDATE vouchers SET voucher_value=4 WHERE id=$1", id)
 	require.NoError(t, err)
-	btn, usd := "100", "75"
-	check("25", &btn)
+	check("50", nil)
+	_, err = conn.Exec(ctx, "UPDATE offerings SET price_text='100–200', price=NULL WHERE voucher_id=$1", id)
+	require.NoError(t, err)
 	_, err = conn.Exec(ctx, "UPDATE vouchers SET voucher_uoa='USD', voucher_value=3 WHERE id=$1", id)
 	require.NoError(t, err)
-	check("25", &usd)
+	var text string
+	require.NoError(t, conn.QueryRow(ctx, "SELECT price_text FROM offerings WHERE voucher_id=$1 AND price IS NULL", id).Scan(&text))
+	require.Equal(t, "100–200", text)
+	for _, bad := range []string{"", " ", "100\n200", "100\u2029200", strings.Repeat("x", 65)} {
+		_, err = conn.Exec(ctx, "UPDATE offerings SET price_text=$1 WHERE voucher_id=$2", bad, id)
+		require.Error(t, err)
+	}
 }

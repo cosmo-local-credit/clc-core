@@ -104,13 +104,13 @@ func TestEveryOfferingProjectionUsesExactVoucherUOAPrice(t *testing.T) {
 		queries.ListVoucherOfferings, queries.ListVoucherOfferingsNext, queries.ListVoucherOfferingsPrev,
 		queries.ListPoolOfferings, queries.ListPoolOfferingsNext, queries.ListPoolOfferingsPrev,
 		queries.GetVoucherOffering, queries.GetOfferingForMutation,
-		queries.ListOfferingsFilteredGlobal, queries.ListOfferingsFilteredNearby,
+		queries.ListOfferingsFilteredGlobal, queries.ListOfferingsFilteredNearby, queries.ListOfferingsFilteredSorted,
 	}
 	for index, query := range statements {
 		for _, fragment := range []string{
 			"v.voucher_uoa AS voucher_uoa",
-			"COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT",
-			"v.voucher_value > 0",
+			"COALESCE(o.price_text, CASE WHEN o.price > 0 THEN o.price::TEXT END) AS price_text",
+			"NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL",
 			"NULLIF(BTRIM(o.unit), '') IS NOT NULL",
 		} {
 			if !strings.Contains(query, fragment) {
