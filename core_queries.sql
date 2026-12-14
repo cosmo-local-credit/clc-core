@@ -2236,7 +2236,7 @@ SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     v.voucher_uoa AS voucher_uoa,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
         AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN (o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals,
     o.seller_address, o.commodity_name, o.description,
     o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2258,7 +2258,7 @@ SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     v.voucher_uoa AS voucher_uoa,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
         AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN (o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals,
     o.seller_address, o.commodity_name, o.description,
     o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2282,7 +2282,7 @@ SELECT * FROM (
         v.voucher_uoa AS voucher_uoa,
         CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
             AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-            THEN (o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+            THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
         v.decimals AS voucher_decimals,
         o.seller_address, o.commodity_name, o.description,
         o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2307,7 +2307,7 @@ SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     v.voucher_uoa AS voucher_uoa,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
         AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN (o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals,
     o.seller_address, o.commodity_name, o.description,
     o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2330,7 +2330,7 @@ SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     v.voucher_uoa AS voucher_uoa,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
         AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN (o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals,
     o.seller_address, o.commodity_name, o.description,
     o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2354,7 +2354,7 @@ SELECT * FROM (
         v.voucher_uoa AS voucher_uoa,
         CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
             AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-            THEN (o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+            THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
         v.decimals AS voucher_decimals,
         o.seller_address, o.commodity_name, o.description,
         o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2384,7 +2384,7 @@ SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     v.voucher_uoa AS voucher_uoa,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
         AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN (o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals,
     o.seller_address, o.commodity_name, o.description,
     o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2409,7 +2409,7 @@ SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     v.voucher_uoa AS voucher_uoa,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
         AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN (o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals,
     o.seller_address, o.commodity_name, o.description,
     o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2436,7 +2436,7 @@ SELECT * FROM (
         v.voucher_uoa AS voucher_uoa,
         CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
             AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-            THEN (o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+            THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
         v.decimals AS voucher_decimals,
         o.seller_address, o.commodity_name, o.description,
         o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2475,7 +2475,7 @@ SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     v.voucher_uoa AS voucher_uoa,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
         AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN (o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals,
     o.seller_address, o.commodity_name, o.description,
     o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2499,7 +2499,7 @@ SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     v.voucher_uoa AS voucher_uoa,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
         AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN (o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals,
     o.seller_address, o.commodity_name, o.description,
     o.quantity::TEXT AS quantity, o.unit, o.frequency, o.price::TEXT AS price,
@@ -2569,7 +2569,7 @@ SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     v.voucher_uoa AS voucher_uoa,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
         AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN (o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals, v.icon_url AS voucher_image_url,
     v.location_name AS voucher_location_name, v.geo_lat AS voucher_geo_lat,
     v.geo_lng AS voucher_geo_lng, o.seller_address, o.commodity_name,
@@ -2643,7 +2643,7 @@ SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     v.voucher_uoa AS voucher_uoa,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
         AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN (o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals, v.icon_url AS voucher_image_url,
     v.location_name AS voucher_location_name, v.geo_lat AS voucher_geo_lat,
     v.geo_lng AS voucher_geo_lng, o.seller_address, o.commodity_name,
@@ -2721,7 +2721,7 @@ SELECT o.id, o.source_id, o.voucher_id, v.address AS voucher_address,
     v.voucher_uoa AS voucher_uoa,
     CASE WHEN o.price > 0 AND NULLIF(BTRIM(o.unit), '') IS NOT NULL
         AND v.voucher_value > 0 AND NULLIF(BTRIM(v.voucher_uoa), '') IS NOT NULL
-        THEN (o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
+        THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
     v.decimals AS voucher_decimals, v.icon_url AS voucher_image_url,
     v.location_name AS voucher_location_name, v.geo_lat AS voucher_geo_lat,
     v.geo_lng AS voucher_geo_lng, o.seller_address, o.commodity_name,
@@ -2805,23 +2805,24 @@ INNER JOIN offering_tags ot ON ot.offering_id=c.id GROUP BY ot.tag_value;
 -- Returning owner_address and active lets one round trip answer 404 (no such
 -- voucher), 409 (retired) and 403 (not the owner).
 --name: lock-voucher-for-offering-create
-SELECT id, owner_address, active
+SELECT id, owner_address, active,
+       CASE WHEN voucher_value > 0 THEN voucher_uoa END AS price_uoa
 FROM vouchers
 WHERE lower(address) = lower($1)
 FOR UPDATE;
 
--- Update and delete authorize against the offering's parent voucher. FOR UPDATE
--- OF o locks the offering without locking the voucher: two sellers editing two
--- offerings on one voucher must not serialize against each other.
+-- Lock the parent before the offering so a revaluation cannot race an edit.
+-- The shared parent lock still allows independent edits on the same voucher.
 --
 -- The join to the named address is what makes an id belonging to another voucher
 -- a 404 rather than a cross-parent write.
 --name: lock-offering-voucher-owner
-SELECT o.id, o.voucher_id, o.available, v.owner_address, v.active
-FROM offerings o
-INNER JOIN vouchers v ON v.id = o.voucher_id
+SELECT o.id, o.voucher_id, o.available, v.owner_address, v.active,
+       CASE WHEN v.voucher_value > 0 THEN v.voucher_uoa END AS price_uoa
+FROM vouchers v
+INNER JOIN offerings o ON v.id = o.voucher_id
 WHERE o.id = $1 AND lower(v.address) = lower($2)
-FOR UPDATE OF o;
+FOR SHARE OF v FOR UPDATE OF o;
 
 -- The five product fields a caller owns, plus the compatibility values the legacy
 -- import columns still require. quantity is 1 because the column is NOT NULL and
@@ -2831,10 +2832,12 @@ FOR UPDATE OF o;
 --name: create-offering
 INSERT INTO offerings (
     voucher_id, seller_address, commodity_name, description,
-    quantity, unit, frequency, price, available,
-    location_name, geo_lat, geo_lng, image_url
+    quantity, unit, price, price_in_unit_of_account, image_url
 )
-VALUES ($1, $2, $3, $4, 1, $5, NULL, $6::NUMERIC, true, NULL, NULL, NULL, $7)
+SELECT v.id, $2, $3, $4, 1, $5,
+       CASE WHEN $8::BOOLEAN THEN offering_voucher_amount($6::NUMERIC, v.voucher_value) ELSE $6::NUMERIC END,
+       CASE WHEN $8::BOOLEAN THEN $6::NUMERIC END, $7
+FROM vouchers v WHERE v.id = $1
 RETURNING id;
 
 -- Assign-all editing of the product fields only. voucher_id, seller_address,
@@ -2842,13 +2845,15 @@ RETURNING id;
 -- immutable relationship, provenance, or legacy import data, not offering
 -- content. available is absent too -- unlisting is DELETE, not an edit.
 --name: update-offering
-UPDATE offerings
+UPDATE offerings o
 SET commodity_name = $2,
     description = $3,
     unit = $4,
-    price = $5::NUMERIC,
+    price = CASE WHEN $7::BOOLEAN THEN offering_voucher_amount($5::NUMERIC, v.voucher_value) ELSE $5::NUMERIC END,
+    price_in_unit_of_account = CASE WHEN $7::BOOLEAN THEN $5::NUMERIC
+                                    WHEN $5::NUMERIC = o.price THEN o.price_in_unit_of_account END,
     image_url = $6
-WHERE id = $1;
+FROM vouchers v WHERE o.id = $1 AND v.id = o.voucher_id;
 
 --name: delete-offering-tags
 DELETE FROM offering_tags WHERE offering_id=$1;
@@ -4228,7 +4233,7 @@ WITH raw AS MATERIALIZED (
         v.symbol AS voucher_symbol,v.voucher_uoa,
         CASE WHEN o.price>0 AND NULLIF(BTRIM(o.unit),'') IS NOT NULL
                   AND v.voucher_value>0 AND NULLIF(BTRIM(v.voucher_uoa),'') IS NOT NULL
-             THEN (o.price*v.voucher_value)::TEXT END AS price_in_unit_of_account,
+             THEN COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT END AS price_in_unit_of_account,
 	        o.unit,NULL::BIGINT AS pool_count,NULL::BIGINT AS voucher_count,
 	        NULL::TEXT AS related_kind,NULL::TEXT AS related_name,NULL::TEXT AS related_symbol,
         o.created_at,o.updated_at,

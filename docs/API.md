@@ -2017,7 +2017,7 @@ The offering routes return this object. The fields that only `GET /api/v2/offeri
 | `voucherSymbol` | string or null | Native voucher symbol. |
 | `displaySymbol` | string or null | Editable CLC symbol of the voucher. |
 | `voucherUoa` | string or null | Unit of account of the voucher. |
-| `priceInUnitOfAccount` | string or null | `price` multiplied by the voucher value, as decimal text. The value is `null` unless the price, the unit, the voucher value and the unit of account are all set and positive. |
+| `priceInUnitOfAccount` | string or null | Price per item in voucherUoa, as decimal text. Null when no usable price, unit or valuation is available. |
 | `voucherDecimals` | integer or null | |
 | `voucherImageUrl` | string or null | Only `GET /api/v2/offerings`. |
 | `voucherLocationName` | string or null | Only `GET /api/v2/offerings`. |
@@ -2028,7 +2028,7 @@ The offering routes return this object. The fields that only `GET /api/v2/offeri
 | `quantity` | string | Decimal text. New offerings have `"1"`. |
 | `unit` | string or null | |
 | `frequency` | string or null | |
-| `price` | string or null | Decimal text. |
+| `price` | string or null | Voucher quantity per item as decimal text. A repeating equivalent is approximate. |
 | `available` | boolean | |
 | `locationName` | string or null | |
 | `geoLat`, `geoLng` | number or null | |
@@ -2659,8 +2659,14 @@ Creates an offering for a voucher. The server sets the seller. The seller is the
 | `commodityName` | string | yes | The server trims it. At most 120 characters. |
 | `description` | string | yes | The server trims it. At most 2000 characters. |
 | `unit` | string | yes | The server trims it. At most 32 characters. A value that is not in the unit list becomes a new custom unit. |
-| `price` | string | yes | Plain decimal text, for example `5` or `12.50`. No sign, no exponent and no separator. The value must be above zero. At most 64 characters. |
+| `priceInUnitOfAccount` | string | with `voucherUoa` | Price per item in the voucher’s unit of account. |
+| `voucherUoa` | string | with `priceInUnitOfAccount` | Must match the voucher’s current unit of account. At most 32 characters. |
+| `price` | string | legacy alternative | Quantity of vouchers per item. Omit when sending a unit price. |
 | `imageUrl` | string or null | no | An `http` or `https` URL. An empty string or `null` means no image. |
+
+Use exactly one price format. Prices must be positive plain decimal strings up to 64 characters, without signs, exponents or separators. Prefer `priceInUnitOfAccount` and `voucherUoa` on both creation and update. Refresh the voucher after a unit conflict before resubmitting.
+
+Changing the value per voucher within a unit keeps the published Offer price fixed and recalculates the voucher quantity. Switching units keeps the voucher quantity and reprices it at the new value. For example, a 100 BTN Offer at 2 BTN per voucher costs 50 vouchers. At 4 BTN it costs 25 vouchers. Switching next to 3 USD per voucher gives a price of 75 USD. Older Offers initially use their voucher quantity times the current value.
 
 Status `201`, description `Offering created`. The `result` is `{"offering": {...}}` (see section 7.1). The response has `Cache-Control: no-store`.
 
@@ -2669,7 +2675,8 @@ Status `201`, description `Offering created`. The `result` is `{"offering": {...
   "commodityName": "Fresh maize",
   "description": "Maize from the village farm",
   "unit": "kg",
-  "price": "5",
+  "priceInUnitOfAccount": "100",
+  "voucherUoa": "BTN",
   "imageUrl": "https://example.com/maize.jpg"
 }
 ```
@@ -2681,7 +2688,7 @@ Status `201`, description `Offering created`. The `result` is `{"offering": {...
 | 401 | `E06` | No valid session. |
 | 403 | `E10` | The caller uses a service token, or is not the owner or an administrator. |
 | 404 | `E03` | The voucher does not exist. |
-| 409 | `E16` | The voucher is retired. |
+| 409 | `E16` | The voucher is retired, the unit of account changed, or the voucher has no positive value for the submitted unit price. |
 | 429 | `E11` | The caller reached the offer limit of the account. The `result` has `resource`, `used` and `limit`. An administrator has no limit. |
 
 ### 7.11 `PUT /api/v2/vouchers/:address/offerings/:id`
@@ -2699,7 +2706,7 @@ Status `200`, description `Offering updated`. The `result` is `{"offering": {...
 | 401 | `E06` | No valid session. |
 | 403 | `E10` | The caller uses a service token, or is not the owner or an administrator. |
 | 404 | `E03` | The offering does not exist, belongs to another voucher, or is unlisted. |
-| 409 | `E16` | The voucher is retired. |
+| 409 | `E16` | The voucher is retired, the unit of account changed, or the voucher has no positive value for the submitted unit price. |
 
 ### 7.12 `DELETE /api/v2/vouchers/:address/offerings/:id`
 

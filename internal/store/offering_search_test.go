@@ -109,7 +109,7 @@ func TestEveryOfferingProjectionUsesExactVoucherUOAPrice(t *testing.T) {
 	for index, query := range statements {
 		for _, fragment := range []string{
 			"v.voucher_uoa AS voucher_uoa",
-			"(o.price * v.voucher_value)::TEXT",
+			"COALESCE(o.price_in_unit_of_account, o.price * v.voucher_value)::TEXT",
 			"v.voucher_value > 0",
 			"NULLIF(BTRIM(o.unit), '') IS NOT NULL",
 		} {

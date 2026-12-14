@@ -137,6 +137,9 @@ func (a *API) voucherOfferingCreateHandler(c *echo.Context) error {
 			return handleResourceLimitError(c, err)
 		}
 	}
+	if write.PriceUOA != "" && (voucher.PriceUOA == nil || *voucher.PriceUOA != write.PriceUOA) {
+		return handleConflictError(c, "voucher unit of account changed or has no value; refresh the voucher")
+	}
 	unit, handled, err := a.ensureOfferingUnit(c, tx, write.Unit)
 	if handled || err != nil {
 		return err
@@ -200,6 +203,9 @@ func (a *API) voucherOfferingUpdateHandler(c *echo.Context) error {
 	parent, handled, err := a.authorizeOfferingMutation(c, tx, id, address, callerAddress, callerRole)
 	if handled || err != nil {
 		return err
+	}
+	if write.PriceUOA != "" && (parent.PriceUOA == nil || *parent.PriceUOA != write.PriceUOA) {
+		return handleConflictError(c, "voucher unit of account changed or has no value; refresh the voucher")
 	}
 	unit, handled, err := a.ensureOfferingUnit(c, tx, write.Unit)
 	if handled || err != nil {
@@ -376,6 +382,15 @@ func (a *API) bindOfferingWrite(c *echo.Context) (store.OfferingWrite, bool, err
 	req.Description = strings.TrimSpace(req.Description)
 	req.Unit = strings.TrimSpace(req.Unit)
 	req.Price = strings.TrimSpace(req.Price)
+	req.PriceInUnitOfAccount = strings.TrimSpace(req.PriceInUnitOfAccount)
+	req.VoucherUOA = strings.TrimSpace(req.VoucherUOA)
+	if req.PriceInUnitOfAccount != "" || req.VoucherUOA != "" {
+		if req.Price != "" || req.VoucherUOA == "" || req.PriceInUnitOfAccount == "" {
+			return store.OfferingWrite{}, true, offeringValidationError(c,
+				"supply priceInUnitOfAccount with voucherUoa, or price in vouchers")
+		}
+		req.Price = req.PriceInUnitOfAccount
+	}
 
 	if err := c.Validate(req); err != nil {
 		return store.OfferingWrite{}, true, a.handleValidateError(c, err)
@@ -411,6 +426,7 @@ func (a *API) bindOfferingWrite(c *echo.Context) (store.OfferingWrite, bool, err
 		Description:   req.Description,
 		Unit:          req.Unit,
 		Price:         req.Price,
+		PriceUOA:      req.VoucherUOA,
 		ImageURL:      imageURL,
 		Tags:          tags,
 	}, false, nil

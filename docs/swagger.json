@@ -2012,7 +2012,17 @@
                   "price": {
                     "type": "string",
                     "maxLength": 64,
-                    "description": "Plain decimal text, for example '5' or '12.50'. No sign, no exponent and no separator. The value must be above zero. At most 64 characters."
+                    "description": "Legacy positive decimal quantity in vouchers per item."
+                  },
+                  "priceInUnitOfAccount": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "description": "Positive decimal price per item in the voucher unit of account."
+                  },
+                  "voucherUoa": {
+                    "type": "string",
+                    "maxLength": 32,
+                    "description": "Current unit of account for the voucher."
                   },
                   "imageUrl": {
                     "type": [
@@ -2035,8 +2045,39 @@
                 "required": [
                   "commodityName",
                   "description",
-                  "unit",
-                  "price"
+                  "unit"
+                ],
+                "oneOf": [
+                  {
+                    "required": [
+                      "price"
+                    ],
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "priceInUnitOfAccount"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "voucherUoa"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "required": [
+                      "priceInUnitOfAccount",
+                      "voucherUoa"
+                    ],
+                    "not": {
+                      "required": [
+                        "price"
+                      ]
+                    }
+                  }
                 ]
               }
             }
@@ -2091,7 +2132,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "E16: The voucher is retired."
+            "description": "E16: The voucher is retired, the unit of account changed, or the voucher has no positive value for the submitted unit price."
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests",
@@ -2231,7 +2272,17 @@
                   "price": {
                     "type": "string",
                     "maxLength": 64,
-                    "description": "Plain decimal text, for example '5' or '12.50'. No sign, no exponent and no separator. The value must be above zero. At most 64 characters."
+                    "description": "Legacy positive decimal quantity in vouchers per item."
+                  },
+                  "priceInUnitOfAccount": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "description": "Positive decimal price per item in the voucher unit of account."
+                  },
+                  "voucherUoa": {
+                    "type": "string",
+                    "maxLength": 32,
+                    "description": "Current unit of account for the voucher."
                   },
                   "imageUrl": {
                     "type": [
@@ -2254,8 +2305,39 @@
                 "required": [
                   "commodityName",
                   "description",
-                  "unit",
-                  "price"
+                  "unit"
+                ],
+                "oneOf": [
+                  {
+                    "required": [
+                      "price"
+                    ],
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "priceInUnitOfAccount"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "voucherUoa"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "required": [
+                      "priceInUnitOfAccount",
+                      "voucherUoa"
+                    ],
+                    "not": {
+                      "required": [
+                        "price"
+                      ]
+                    }
+                  }
                 ]
               }
             }
@@ -2310,7 +2392,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "E16: The voucher is retired."
+            "description": "E16: The voucher is retired, the unit of account changed, or the voucher has no positive value for the submitted unit price."
           }
         },
         "security": [
@@ -23203,7 +23285,7 @@
               "string",
               "null"
             ],
-            "description": "'price' multiplied by the voucher value, as decimal text. The value is 'null' unless the price, the unit, the voucher value and the unit of account are all set and positive."
+            "description": "Price per item in voucherUoa, as decimal text. Null when no usable price, unit or valuation is available."
           },
           "voucherDecimals": {
             "type": [
@@ -23271,7 +23353,7 @@
               "string",
               "null"
             ],
-            "description": "Decimal text."
+            "description": "Voucher quantity per item as decimal text. A repeating equivalent is approximate."
           },
           "available": {
             "type": "boolean"

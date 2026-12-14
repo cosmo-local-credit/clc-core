@@ -272,3 +272,36 @@ func originalRegionalMigrations(t *testing.T) fs.FS {
 	}
 	return legacy
 }
+
+func TestOfferingUnitPriceUpgradeDB(t *testing.T) {
+	ctx, conn := migrationTestDB(t, true)
+	m := migrationTestMigrator(t, ctx, conn, os.DirFS("."))
+	require.NoError(t, m.MigrateTo(ctx, 92))
+	var id int64
+	require.NoError(t, conn.QueryRow(ctx, `
+		INSERT INTO vouchers (chain_id, address, name, symbol, decimals, voucher_uoa, voucher_value)
+		VALUES (100, '0x' || repeat('1', 40), 'Upgrade', 'TSTU', 6, 'BTN', 2)
+		RETURNING id`).Scan(&id))
+	_, err := conn.Exec(ctx, `
+		INSERT INTO offerings (voucher_id, seller_address, commodity_name, quantity, unit, price)
+		VALUES ($1, '0x' || repeat('2', 40), 'Meal', 1, 'kg', 50)`, id)
+	require.NoError(t, err)
+	require.NoError(t, m.MigrateTo(ctx, 93))
+	check := func(amount string, unitPrice *string) {
+		t.Helper()
+		var quantity string
+		var price *string
+		require.NoError(t, conn.QueryRow(ctx, `
+			SELECT price::text, price_in_unit_of_account::text FROM offerings WHERE voucher_id=$1`, id).Scan(&quantity, &price))
+		require.Equal(t, amount, quantity)
+		require.Equal(t, unitPrice, price)
+	}
+	check("50", nil)
+	_, err = conn.Exec(ctx, "UPDATE vouchers SET voucher_value=4 WHERE id=$1", id)
+	require.NoError(t, err)
+	btn, usd := "100", "75"
+	check("25", &btn)
+	_, err = conn.Exec(ctx, "UPDATE vouchers SET voucher_uoa='USD', voucher_value=3 WHERE id=$1", id)
+	require.NoError(t, err)
+	check("25", &usd)
+}

@@ -60,6 +60,7 @@ type (
 		// Plain decimal text all the way to NUMERIC. Never a float64: the column
 		// holds values float64 silently rounds.
 		Price    string
+		PriceUOA string // Empty for legacy voucher quantities.
 		ImageURL *string
 		// nil preserves existing tags; a non-nil empty slice clears them.
 		Tags *[]string
@@ -70,6 +71,7 @@ type (
 		ID           uint64  `db:"id"`
 		OwnerAddress *string `db:"owner_address"`
 		Active       bool    `db:"active"`
+		PriceUOA     *string `db:"price_uoa"`
 	}
 
 	// OfferingParent is the locked offering plus the voucher facts that decide
@@ -80,6 +82,7 @@ type (
 		Available    bool    `db:"available"`
 		OwnerAddress *string `db:"owner_address"`
 		Active       bool    `db:"active"`
+		PriceUOA     *string `db:"price_uoa"`
 	}
 )
 
@@ -231,6 +234,7 @@ func (pg *Pg) CreateOffering(
 		offering.Unit,
 		offering.Price,
 		offering.ImageURL,
+		offering.PriceUOA != "",
 	).Scan(&id)
 	return id, err
 }
@@ -246,6 +250,7 @@ func (pg *Pg) UpdateOffering(ctx context.Context, tx pgx.Tx, id uint64, offering
 		offering.Unit,
 		offering.Price,
 		offering.ImageURL,
+		offering.PriceUOA != "",
 	)
 	return err
 }
