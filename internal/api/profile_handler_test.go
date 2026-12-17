@@ -15,8 +15,8 @@ func TestNewPendingSIWEUserIsInactive(t *testing.T) {
 	if user.Role != "USER" {
 		t.Fatalf("expected new SIWE user role USER, got %q", user.Role)
 	}
-	if user.Email == "" {
-		t.Fatal("expected generated placeholder email for pending SIWE user")
+	if user.Email != "" {
+		t.Fatal("unexpected generated placeholder email for pending SIWE user")
 	}
 }
 

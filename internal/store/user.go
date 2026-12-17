@@ -122,21 +122,6 @@ func (pg *Pg) GetUserByAddress(ctx context.Context, tx pgx.Tx, address string) (
 	return u, nil
 }
 
-func (pg *Pg) GetUserByEmail(ctx context.Context, tx pgx.Tx, email string) (User, error) {
-	var u User
-
-	row, err := tx.Query(ctx, pg.queries.GetUserByEmail, email)
-	if err != nil {
-		return u, err
-	}
-
-	if err := pgxscan.ScanOne(&u, row); err != nil {
-		return u, err
-	}
-
-	return u, nil
-}
-
 func (pg *Pg) GetUserByID(ctx context.Context, tx pgx.Tx, id uint64) (User, error) {
 	var u User
 

@@ -44,36 +44,25 @@ func TestIdentityAvailabilityMatchesSignupConflicts(t *testing.T) {
 		VALUES ('recipient', normalize_identity_name($1), 'pool', $2)`, poolName, poolKey)
 	require.NoError(t, err)
 
-	taken, err := pg.IdentityAvailability(ctx, tx, &email, &phone, &username, nil)
+	taken, err := pg.IdentityAvailability(ctx, tx, username, nil)
 	require.NoError(t, err)
-	requireTaken(t, taken.Email, true)
-	requireTaken(t, taken.Phone, true)
-	requireTaken(t, taken.Username, true)
+	require.Equal(t, true, taken)
 
-	// The store compares email exactly. Signup lowercases before insert and
-	// before this read; a mixed-case lookup must not be treated as the same row.
-	mixedEmail := "Zqavail-Aude@Example.Test"
-	otherPhone := "+254700009185"
 	foldedUsername := "  AUDE-péronne   zqavail "
 	decomposed := strings.ReplaceAll(foldedUsername, "é", "e\u0301")
-	free, err := pg.IdentityAvailability(ctx, tx, &mixedEmail, &otherPhone, &decomposed, nil)
+	free, err := pg.IdentityAvailability(ctx, tx, decomposed, nil)
 	require.NoError(t, err)
-	requireTaken(t, free.Email, false)
-	requireTaken(t, free.Phone, false)
-	requireTaken(t, free.Username, true)
+	require.Equal(t, true, free)
 
 	spacedPool := "  aude-péronne   pool zqavail "
-	poolOnly, err := pg.IdentityAvailability(ctx, tx, nil, nil, &spacedPool, nil)
+	poolOnly, err := pg.IdentityAvailability(ctx, tx, spacedPool, nil)
 	require.NoError(t, err)
-	require.Nil(t, poolOnly.Email)
-	require.Nil(t, poolOnly.Phone)
-	requireTaken(t, poolOnly.Username, true)
+	require.Equal(t, true, poolOnly)
 
 	freeName := "Aude-Péronne Zqavail 2"
-	open, err := pg.IdentityAvailability(ctx, tx, nil, nil, &freeName, nil)
+	open, err := pg.IdentityAvailability(ctx, tx, freeName, nil)
 	require.NoError(t, err)
-	require.Nil(t, open.Email)
-	requireTaken(t, open.Username, false)
+	require.Equal(t, false, open)
 }
 
 // What an account already holds is free to that account: onboarding returns to
@@ -114,27 +103,17 @@ func TestIdentityAvailabilityFreesTheOwnersIdentities(t *testing.T) {
 	require.NoError(t, err)
 
 	owner := strings.ToLower(address)
-	own, err := pg.IdentityAvailability(ctx, tx, &email, &phone, &username, &owner)
+	own, err := pg.IdentityAvailability(ctx, tx, username, &owner)
 	require.NoError(t, err)
-	requireTaken(t, own.Email, false)
-	requireTaken(t, own.Phone, false)
-	requireTaken(t, own.Username, false)
+	require.Equal(t, false, own)
 
 	other := "0x" + strings.Repeat("c", 40)
-	theirs, err := pg.IdentityAvailability(ctx, tx, &email, &phone, &username, &other)
+	theirs, err := pg.IdentityAvailability(ctx, tx, username, &other)
 	require.NoError(t, err)
-	requireTaken(t, theirs.Email, true)
-	requireTaken(t, theirs.Phone, true)
-	requireTaken(t, theirs.Username, true)
+	require.Equal(t, true, theirs)
 
 	// A pool keyed by the same text is not the user; only a user claim is freed.
-	pool, err := pg.IdentityAvailability(ctx, tx, nil, nil, &poolName, &owner)
+	pool, err := pg.IdentityAvailability(ctx, tx, poolName, &owner)
 	require.NoError(t, err)
-	requireTaken(t, pool.Username, true)
-}
-
-func requireTaken(t *testing.T, got *bool, want bool) {
-	t.Helper()
-	require.NotNil(t, got)
-	require.Equal(t, want, *got)
+	require.Equal(t, true, pool)
 }

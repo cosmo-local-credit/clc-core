@@ -59,8 +59,8 @@ type (
 	UserFilter struct {
 		// Term is normalized search text: trimmed, with internal whitespace
 		// collapsed to single spaces. Empty means no search predicate. It is
-		// matched against the identity and contact columns only — name,
-		// username, email, phone and address.
+		// matched against the identity columns only — name,
+		// username and address.
 		Term string
 		// Status narrows to one approval state. Empty means every state.
 		Status UserStatus
@@ -211,18 +211,13 @@ func composeUserPage(filter UserFilter, page CatalogPage, cursor, limit uint64) 
 }
 
 // userSearchPredicate matches the term against the columns that identify an
-// account to an operator: name, username, email, phone and address.
+// account to an operator: name, username and address.
 //
 // The set stops there on purpose. Country is not searched — a two-letter code is
 // a classification, and folding it into free text makes "KE" answer with every
 // Kenyan account alongside everyone called Kenneth; it belongs in a `country`
 // parameter of its own if the console ever wants one. Role is not searched
 // either: there are three roles and a search is not how anyone finds them.
-//
-// email, phone and username are nullable, and a NULL never matches a LIKE, so an
-// account missing one is simply not matched on it — no COALESCE is needed and
-// none is wanted, since coalescing a missing email to the empty string would let
-// a two-character prefix search match every account that has none.
 //
 // A pasted address matches here as a substring rather than through the unique
 // index on lower(blockchain_address). That keeps one driving shape instead of
@@ -233,7 +228,10 @@ func userSearchPredicate(args *sqlArgs, filter UserFilter) string {
 		return ""
 	}
 
-	columns := []string{"u.name", "u.username", "u.email", "u.phone", "u.blockchain_address"}
+	if isContactQuery(filter.Term) {
+		return "FALSE"
+	}
+	columns := []string{"u.name", "u.username", "u.blockchain_address"}
 	pattern := "'%' || lower(%s) || '%'"
 	if filter.prefixOnly() {
 		pattern = "lower(%s) || '%'"

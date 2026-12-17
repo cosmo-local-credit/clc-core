@@ -64,7 +64,7 @@ func seedCuratedAPIUser(t *testing.T, a *API, priv ed25519.PrivateKey) (uint64, 
 		require.NoError(t, err)
 	})
 	token, err := jwt.NewWithClaims(jwt.SigningMethodEdDSA, UserJWTClaims{
-		UserID: id, EthereumAddress: address, Role: "USER", RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
+		UserID: id, EthereumAddress: address, Role: "USER", RegisteredClaims: jwt.RegisteredClaims{IssuedAt: jwt.NewNumericDate(time.Now()), ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
 	}).SignedString(priv)
 	require.NoError(t, err)
 	return id, token

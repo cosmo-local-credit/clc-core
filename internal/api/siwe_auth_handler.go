@@ -12,6 +12,7 @@ import (
 	"github.com/cosmo-local-credit/clc-core/internal/util"
 	apiresp "github.com/cosmo-local-credit/clc-core/pkg/api"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/labstack/echo/v5"
 )
@@ -84,32 +85,10 @@ func (a *API) signupHandler(c *echo.Context) error {
 		return lookupErr
 	}
 
-	// 5. Email is optional per the data model but the request validator marks
-	//    it required, so it is always present here. Treat an email already
-	//    bound to another wallet as a duplicate-identity conflict.
-	if _, lookupErr := a.store.GetUserByEmail(ctx, tx, strings.ToLower(req.Email)); lookupErr == nil {
-		// Distinct code from the address-conflict branch above: the caller's
-		// address is not registered, so a SIWE sign-in is no recovery path. It
-		// would register the wallet under placeholders, not under this email.
-		return c.JSON(http.StatusConflict, apiresp.ErrResponse{
-			Ok:          false,
-			ErrCode:     apiresp.ErrCodeEmailConflict,
-			Description: "email already linked to another account",
-		})
-	} else if !errors.Is(lookupErr, pgx.ErrNoRows) {
-		return lookupErr
-	}
-
-	// 6. Persist the new user. Either unique constraint (blockchain_address
-	//    or email) can still trip from a concurrent registration raced
-	//    between the lookup above and this insert — translate that into a
-	//    409 rather than surfacing a generic 500. Distinguish by constraint
-	//    name so the caller still knows whether its address ended up
-	//    registered (safe to recover via sign-in) or not (email raced).
 	user, err := a.store.InsertUser(ctx, tx, store.User{
 		EthereumAddress: signerAddr,
 		Name:            req.Name,
-		Email:           strings.ToLower(req.Email),
+		Email:           profileEmail(signerAddr, req.Email),
 		Role:            "USER",
 		Status:          "APPROVED",
 	})
@@ -254,7 +233,7 @@ const (
 	// paperWalletPlaceholderName is the name a sign-in registers a new wallet
 	// under. It is PAPER_WALLET_PLACEHOLDER_NAME in clc-app's @clc/core: the bulk
 	// sign-in card generator registers its cards with it too, and the app treats
-	// it, and the pendingSIWEEmail address, as details the holder has yet to give.
+	// it as a name the holder has yet to give.
 	paperWalletPlaceholderName = "Sign-in card"
 )
 
@@ -262,9 +241,7 @@ const (
 //
 // The insert runs in a savepoint. When a concurrent sign-in for the same wallet
 // commits first, the unique violation rolls back only the savepoint, and the
-// account the other request created is read back so both sign in to it. A
-// conflict that leaves no account for the address is someone else holding the
-// placeholder email, which is returned as the conflict it is.
+// account the other request created is read back so both sign in to it.
 func (a *API) registerPaperWallet(ctx context.Context, tx pgx.Tx, address string) (store.User, error) {
 	savepoint, err := tx.Begin(ctx)
 	if err != nil {
@@ -275,7 +252,6 @@ func (a *API) registerPaperWallet(ctx context.Context, tx pgx.Tx, address string
 	user, err := a.store.InsertUser(ctx, savepoint, store.User{
 		EthereumAddress: address,
 		Name:            paperWalletPlaceholderName,
-		Email:           pendingSIWEEmail(address),
 		Role:            "USER",
 		Status:          "APPROVED",
 	})
@@ -297,6 +273,14 @@ func (a *API) registerPaperWallet(ctx context.Context, tx pgx.Tx, address string
 }
 
 func (a *API) logoutHandler(c *echo.Context) error {
+	// A stale tab must not sign out the new operator.
+	if expected := c.Request().Header.Get(sessionHeader); expected != "" {
+		if cookie, err := c.Cookie(userCookieName(c)); err == nil {
+			if token, err := a.parseUserJWT(cookie.Value); err == nil && expected != token.ID {
+				return c.NoContent(http.StatusNoContent)
+			}
+		}
+	}
 	a.clearUserAuthCookie(c)
 	return c.JSON(http.StatusOK, apiresp.OKResponse{
 		Ok:          true,
@@ -457,13 +441,18 @@ func (a *API) movedPasskeySignin(ctx context.Context, tx pgx.Tx, req apiresp.Web
 // Returns 204 for an invalid session or 503 when verification needs a retry.
 func (a *API) sessionHandler(c *echo.Context) error {
 	c.Response().Header().Set("Cache-Control", "private, no-store")
-	cookie, err := c.Cookie(userAuthCookieName)
+	cookie, err := c.Cookie(userCookieName(c))
 	if err != nil || cookie.Value == "" {
 		return c.NoContent(http.StatusNoContent)
 	}
 
 	token, parseErr := a.parseUserJWT(cookie.Value)
 	if parseErr != nil {
+		return c.NoContent(http.StatusNoContent)
+	}
+
+	renew := c.Request().Method == http.MethodPost
+	if renew && (token.ID == "" || c.Request().Header.Get(sessionHeader) != token.ID) {
 		return c.NoContent(http.StatusNoContent)
 	}
 
@@ -492,23 +481,30 @@ func (a *API) sessionHandler(c *echo.Context) error {
 	if lifecycle != store.LifecycleActive {
 		role = string(store.UserRoleUser)
 	}
-	if role != token.Role {
-		token, signErr := a.generateUserToken(store.User{
-			ID:              token.UserID,
-			EthereumAddress: access.EthereumAddress,
-			Role:            role,
-		})
+	now := time.Now()
+	if !now.Before(token.ExpiresAt.Time) {
+		return c.NoContent(http.StatusNoContent)
+	}
+	if renew || role != token.Role {
+		token.Role = role
+		if renew {
+			token.IssuedAt = jwt.NewNumericDate(now)
+			token.ExpiresAt = jwt.NewNumericDate(now.Add(userCookieDuration))
+		}
+		signed, signErr := a.signSession(*token)
 		if signErr != nil {
 			return signErr
 		}
-		a.setUserAuthCookie(c, token)
+		a.writeSessionCookie(c, signed, token.ExpiresAt.Time)
 	}
 
 	return c.JSON(http.StatusOK, map[string]any{
 		// Always emit the EIP-55 checksummed form, even for legacy lowercase
 		// tokens, so clients receive a consistent canonical address.
-		"address": common.HexToAddress(access.EthereumAddress).Hex(),
-		"chainId": a.chainID,
+		"address":   common.HexToAddress(access.EthereumAddress).Hex(),
+		"chainId":   a.chainID,
+		"expiresAt": token.ExpiresAt.UTC(),
+		"sessionId": token.ID,
 		// The role the signin response already returns. Without it a client that
 		// gates on privilege has to re-derive it after every reload by probing an
 		// admin endpoint and reading the 403.
@@ -532,7 +528,7 @@ func (a *API) sessionHandler(c *echo.Context) error {
 // confirmed, then active. There is deliberately no chain read here; a pending
 // row keeps its tracking id so a client that reloaded can resume following it.
 func (a *API) webAuthnCredentialsHandler(c *echo.Context) error {
-	cookie, err := c.Cookie(userAuthCookieName)
+	cookie, err := c.Cookie(userCookieName(c))
 	if err != nil || cookie.Value == "" {
 		return webAuthnCredentialsUnauthorized(c)
 	}

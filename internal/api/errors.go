@@ -13,10 +13,7 @@ import (
 
 const (
 	// pgUniqueViolation is the PostgreSQL error code for a UNIQUE constraint
-	// violation. Writes to users can trip users_blockchain_address_unique,
-	// users_email_unique or users_phone_unique — either raced past a
-	// duplicate-identity pre-check or never pre-checked at all; we translate
-	// the violation into a 409 conflict rather than surfacing a generic 500 E01.
+	// violation.
 	pgUniqueViolation = "23505"
 
 	// retiredAddressConstraint is raised by the users trigger from migration
@@ -40,15 +37,8 @@ func userIdentityConflict(err error) (apiresp.ErrResponse, bool) {
 		ErrCode:     apiresp.ErrCodeConflict,
 		Description: "identity already linked to another account",
 	}
-	switch pgErr.ConstraintName {
-	case "identity_claims_name_key":
+	if pgErr.ConstraintName == "identity_claims_name_key" {
 		resp.Description = "username or pool name is already in use"
-	case "users_email_unique":
-		resp.ErrCode = apiresp.ErrCodeEmailConflict
-		resp.Description = "email already linked to another account"
-	case "users_phone_unique":
-		resp.ErrCode = apiresp.ErrCodePhoneConflict
-		resp.Description = "phone number already linked to another account"
 	}
 	return resp, true
 }

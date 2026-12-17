@@ -62,7 +62,7 @@ func TestIdentityAvailabilityRejectsInvalidFields(t *testing.T) {
 		"phone=",
 		"username=",
 		"email=not-an-email",
-		"phone=0112283384",
+		"phone=0112283384", "phone=%2B254700009184", "email=user@example.com",
 		"phone=%2B012345678",
 		"username=" + url.QueryEscape(strings.Repeat("a", 81)),
 	}
@@ -77,7 +77,7 @@ func TestIdentityAvailabilityRejectsInvalidFields(t *testing.T) {
 	}
 }
 
-func TestIdentityAvailabilityReportsTakenEmailPhoneAndUsername(t *testing.T) {
+func TestIdentityAvailabilityChecksOnlyUsername(t *testing.T) {
 	a, _ := newAdminAPI(t)
 	ctx := context.Background()
 	address := "0x" + strings.Repeat("c", 40)
@@ -114,7 +114,7 @@ func TestIdentityAvailabilityReportsTakenEmailPhoneAndUsername(t *testing.T) {
 	takenQuery.Set("phone", phone)
 	takenQuery.Set("username", "  AUDE-péronne   zqavail ")
 	takenBody, taken := getAvailability(t, a, takenQuery)
-	if taken["email"].Available || taken["phone"].Available || taken["username"].Available {
+	if len(taken) != 1 || taken["username"].Available {
 		t.Fatalf("taken identities reported free: %#v", taken)
 	}
 	lowerBody := strings.ToLower(takenBody)
@@ -127,7 +127,7 @@ func TestIdentityAvailabilityReportsTakenEmailPhoneAndUsername(t *testing.T) {
 	freeQuery.Set("phone", "+254700009185")
 	freeQuery.Set("username", "Aude-Péronne Zqavail 2")
 	_, free := getAvailability(t, a, freeQuery)
-	if !free["email"].Available || !free["phone"].Available || !free["username"].Available {
+	if len(free) != 1 || !free["username"].Available {
 		t.Fatalf("free identities reported taken: %#v", free)
 	}
 
@@ -199,7 +199,7 @@ func TestIdentityAvailabilityFreesTheCallersOwnIdentities(t *testing.T) {
 	query.Set("username", username)
 
 	_, own := getAvailability(t, a, query, cookieFor(a, common.HexToAddress(address).Hex()))
-	if !own["email"].Available || !own["phone"].Available || !own["username"].Available {
+	if len(own) != 1 || !own["username"].Available {
 		t.Fatalf("the caller's own identities were reported taken: %#v", own)
 	}
 
@@ -210,7 +210,7 @@ func TestIdentityAvailabilityFreesTheCallersOwnIdentities(t *testing.T) {
 	}
 	for name, cookie := range others {
 		_, taken := getAvailability(t, a, query, cookie)
-		if taken["email"].Available || taken["phone"].Available || taken["username"].Available {
+		if len(taken) != 1 || taken["username"].Available {
 			t.Fatalf("%s: another account's identities were reported free: %#v", name, taken)
 		}
 	}

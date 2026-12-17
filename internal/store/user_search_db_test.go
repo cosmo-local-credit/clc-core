@@ -64,7 +64,7 @@ func TestListUsersFilteredMatchesIdentityAndContact(t *testing.T) {
 	ctx := context.Background()
 
 	// "zqmarker" occurs in one account's name, another's email and a third's
-	// phone, so one term proves all three columns are searched.
+	// phone, so one term proves contact details are excluded.
 	named := seedDirectoryUser(t, tx, pg, "Zqmarker Wanjiku", "wanjiku@example.test", "+254700000101", "APPROVED")
 	emailed := seedDirectoryUser(t, tx, pg, "Achieng Otieno", "zqmarker@example.test", "+254700000102", "APPROVED")
 	phoned := seedDirectoryUser(t, tx, pg, "Kamau Njoroge", "njoroge@example.test", "+2547000zqmarker", "PENDING")
@@ -78,8 +78,8 @@ func TestListUsersFilteredMatchesIdentityAndContact(t *testing.T) {
 
 	ids := userIDs(found)
 	assert.Contains(t, ids, named.ID, "a name must be searched")
-	assert.Contains(t, ids, emailed.ID, "an email must be searched")
-	assert.Contains(t, ids, phoned.ID, "a phone must be searched")
+	assert.NotContains(t, ids, emailed.ID)
+	assert.NotContains(t, ids, phoned.ID)
 	assert.NotContains(t, ids, absent.ID, "an account matching nothing must not be returned")
 
 	// Case folding runs on both sides of the comparison.

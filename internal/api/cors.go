@@ -10,7 +10,7 @@ func newCORSConfig(allowedOrigins []string) middleware.CORSConfig {
 	return middleware.CORSConfig{
 		AllowOrigins:     allowedOrigins,
 		AllowCredentials: true,
-		AllowHeaders:     []string{echo.HeaderOrigin, echo.HeaderContentType, echo.HeaderAccept, echo.HeaderAuthorization},
+		AllowHeaders:     []string{echo.HeaderOrigin, echo.HeaderContentType, echo.HeaderAccept, echo.HeaderAuthorization, clientHeader, sessionHeader},
 		ExposeHeaders:    []string{"Retry-After"},
 		MaxAge:           86400,
 		UnsafeAllowOriginFunc: func(c *echo.Context, origin string) (string, bool, error) {

@@ -122,8 +122,8 @@ type (
 
 		InsertUser(context.Context, pgx.Tx, User) (User, error)
 		GetUserByAddress(context.Context, pgx.Tx, string) (User, error)
-		GetUserByEmail(context.Context, pgx.Tx, string) (User, error)
-		IdentityAvailability(context.Context, pgx.Tx, *string, *string, *string, *string) (IdentityTaken, error)
+
+		IdentityAvailability(context.Context, pgx.Tx, string, *string) (bool, error)
 		GetUserByID(context.Context, pgx.Tx, uint64) (User, error)
 		GetVoucherHolderSubject(context.Context, string, int64) (VoucherHolderSubject, error)
 		RegionalVoucherHolderAccess(context.Context, RegionActor, int64, string, []string) (bool, error)
