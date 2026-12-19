@@ -7,6 +7,8 @@ This document describes the HTTP API of the CLC Core service.
 It lists each route with its access level, parameters, responses and errors.
 The code is the source of truth. The generated Swagger files in this folder are a secondary reference.
 
+The maintained service guides are [CLC Developer Docs: Core API](https://software.cosmolocal.credit/core-api/), including [authentication](https://software.cosmolocal.credit/core-api/authentication), [resource visibility](https://software.cosmolocal.credit/core-api/resources-and-visibility), and [messaging](https://software.cosmolocal.credit/core-api/messaging). The production audit at Core `3544fcbcc44211633e24d60510994beca9afbdac` found that the generated Swagger snapshot omits parts of the holder, all-resource listing/moderation, and messaging/Helpdesk/block/report routes documented below. Consult the handlers and this reference for those families; absence from Swagger does not mean an endpoint is unavailable. This documentation correction does not change or regenerate executable handlers or API schemas.
+
 ## Table of contents
 
 1. [Overview](#1-overview)
@@ -4395,6 +4397,7 @@ The feed has one row for each action that a user sees.
 The feed includes creation, sent, received, swapped, deposited and pool_payout actions.
 The App labels pool outflows **Pay Out**.
 A direct pool-to-pool send is a payout for the source and a deposit for the destination.
+Here, `deposited` is an activity classification, not a guarantee that the transaction called `SwapPool.deposit()` or emitted the Pool's `Deposit` event. The current App **Deposit** action sends tokens directly to the Pool. Such a receipt can appear in the derived feed without a raw Pool `Deposit` log. A successful swap can emit token-transfer, Pool `Deposit`, and Pool `Swap` logs for the same input; do not add these together as separate economic contributions. Use the feed's classified operations for user activity and actual balances for current inventory.
 A pool outflow that is not part of a swap is pool_payout.
 For a user, swap events that the account started in one transaction form one `swapped` row.
 For a pool, each swap operation is a separate row with amounts relative to the pool.
@@ -5291,6 +5294,7 @@ The routes from the wallet's vouchers to one voucher, grouped by input voucher.
 
 - **Ranking.** Within one input voucher: with an `amount`, routes that carry it come first, by highest delivered output (`exactInput`) or lowest required input (`exactOutput`); routes that cannot carry it follow, each with its maximum and a `refusal` (`reason`, `hop`). Without an amount, routes are ordered by `rate`, the output for one whole input voucher. Ties go to fewer hops, then pool, bridge and input addresses. Different input vouchers are separate choices and are not ranked against each other. Outputs within `router.tie_margin_ppm` (5000, 0.5 %) count as tied, so a longer route ranks first only when it delivers meaningfully more.
 - **Maximum.** `maxAmountIn` is the most the wallet can spend through the route, and `maxIsExact: true` means every larger input has been ruled out. `null` means the maximum could not be established; the route stays listed and can still be quoted. `limitedBy` is `wallet`, `deposit_cap` or `liquidity`, on hop `limitedByHop`.
+- **Credit-limit reason.** The API identifier `deposit_cap` describes exhausted checked incoming-swap headroom at a Pool, not a token-wide receiving cap or personal loan. With a configured limiter, the current balance plus requested input must stay within the threshold. Ordinary sends can put holdings above it. At or above the threshold, further positive swaps of that token into that Pool are blocked; eligible swaps taking it out can still work. A configured zero, an absent limiter, and an unknown read are distinct states. The identifier remains unchanged for compatibility.
 - **Fees.** `feeSource` is `pair` once the exact pair fee has been read, `default` until then. `effectiveFeePpm` is `(feeFree − delivered) · 1e6 / feeFree` at `rate`.
 - **Route id.** `id` is derived from the route's pools and vouchers, so the same route has the same id in every listing.
 - **Paging.** 50 routes per page across the groups, never silently truncated. A cursor from a listing that has since changed returns `409` `E28`.
