@@ -159,46 +159,83 @@ func requestVoucherDetail(t *testing.T, a *API, address, remoteAddr string) *htt
 	return res
 }
 
-// terms and tags are selected on the detail statement and not on the list ones,
-// so the field a console edits has to be present here or a save would clear
-// whatever it could not read back.
+// Use the same profile write as the editor. An empty catalog must still
+// exercise the public detail read and the fields an editor will save again.
 func TestVoucherDetailCarriesTermsAndTags(t *testing.T) {
-	a := newMarketAPIWithStore(t)
+	a, token := newAdminAPI(t)
+	address, tags, cleanup := seedEditableVoucherFixture(t, a)
+	defer cleanup()
 
-	var address string
-	row := a.store.Pool().QueryRow(t.Context(), `
-		SELECT v.address
-		FROM vouchers v
-		WHERE v.active AND EXISTS (SELECT 1 FROM voucher_tags vt WHERE vt.voucher_id = v.id)
-		LIMIT 1`)
-	if err := row.Scan(&address); err != nil {
-		t.Skipf("no tagged active voucher to test against: %v", err)
+	const terms = "## Redemption\nRedeem on market days."
+	res, _ := putVoucherProfile(t, a, token, address, map[string]any{
+		"terms": terms, "tags": tags[1:],
+	})
+	if res.Code != http.StatusOK {
+		t.Fatalf("save voucher: status = %d, body = %s", res.Code, res.Body.String())
 	}
 
-	_, detail := getMarketVoucherDetail(t, a, address, "198.51.100.63:1234")
-
-	if len(detail.Tags) == 0 {
-		t.Error("tags is empty for a voucher that has tag rows")
+	res, detail := getMarketVoucherDetail(t, a, address, "198.51.100.63:1234")
+	if detail.Terms == nil || *detail.Terms != terms {
+		t.Errorf("expected saved terms %q, got %s", terms, res.Body.String())
+	}
+	if len(detail.Tags) != 1 || detail.Tags[0] != tags[1] {
+		t.Errorf("tags = %v, want [%s]", detail.Tags, tags[1])
 	}
 }
 
 // Never null on the wire: the statement COALESCEs to an empty array, so a client
 // can iterate the field without a nil check.
 func TestVoucherDetailTagsAreAnArrayWhenEmpty(t *testing.T) {
-	a := newMarketAPIWithStore(t)
-
-	var address string
-	row := a.store.Pool().QueryRow(t.Context(), `
-		SELECT v.address
-		FROM vouchers v
-		WHERE v.active AND NOT EXISTS (SELECT 1 FROM voucher_tags vt WHERE vt.voucher_id = v.id)
-		LIMIT 1`)
-	if err := row.Scan(&address); err != nil {
-		t.Skipf("no untagged active voucher to test against: %v", err)
+	a, token := newAdminAPI(t)
+	address, _, cleanup := seedEditableVoucherFixture(t, a)
+	defer cleanup()
+	saved, _ := putVoucherProfile(t, a, token, address, map[string]any{"tags": []string{}})
+	if saved.Code != http.StatusOK {
+		t.Fatalf("clear tags: status = %d, body = %s", saved.Code, saved.Body.String())
 	}
 
 	res, _ := getMarketVoucherDetail(t, a, address, "198.51.100.64:1234")
 	if !strings.Contains(res.Body.String(), `"tags":[]`) {
 		t.Errorf("body does not carry an empty tags array: %s", res.Body.String())
+	}
+}
+
+// Profile PUT replaces the supplied profile. Verify both editors can publish
+// either format and explicitly clear it, with no value invented on fresh rows.
+func TestResourceTermsRoundTripDB(t *testing.T) {
+	a, token := newAdminAPI(t)
+	voucher, _, cleanVoucher := seedEditableVoucherFixture(t, a)
+	defer cleanVoucher()
+	pool, cleanPool := seedEditablePoolFixture(t, a)
+	defer cleanPool()
+
+	for _, resource := range []struct{ kind, address string }{{"pool", pool}, {"voucher", voucher}} {
+		t.Run(resource.kind, func(t *testing.T) {
+			path := "/" + resource.kind + "s/" + resource.address
+			for _, tc := range []struct {
+				body string
+				want any
+			}{
+				{`{}`, nil},
+				{`{"terms":"https://example.org/terms"}`, "https://example.org/terms"},
+				{`{"description":"Edited","terms":"https://example.org/terms"}`, "https://example.org/terms"},
+				{`{"terms":""}`, ""},
+				{`{"terms":"**Fridays** only"}`, "**Fridays** only"},
+				{`{"terms":null}`, nil},
+			} {
+				status, body := putRaw(t, a, token, "/api/v2/admin"+path+"/profile", tc.body)
+				if status != http.StatusOK {
+					t.Fatalf("PUT %s: %d, %s", tc.body, status, body)
+				}
+				res, result := getJSON(t, a, "", "/api/v2"+path)
+				record, ok := result[resource.kind].(map[string]any)
+				if res.Code != http.StatusOK || !ok {
+					t.Fatalf("GET %s: %d, %s", path, res.Code, res.Body.String())
+				}
+				if got, present := record["terms"]; !present || got != tc.want {
+					t.Errorf("GET after %s: terms = %#v (present %v), want %#v", tc.body, got, present, tc.want)
+				}
+			}
+		})
 	}
 }

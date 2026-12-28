@@ -73,7 +73,7 @@ jobs:
         run: |
           set -euo pipefail
           go test -p 1 ./migrations/ ./internal/store/ ./internal/api/ \
-            -run '^(TestMigrationsApplyToFreshDatabaseDB|TestVoucherSearchRetainsTrigramIndexUnderGenericPlan|TestMarketMapFractionalViewportEndpointDB|TestRegionalAuthorityUpgradeDB|TestRegionalAuthorityDB|TestRegionCoverageUsesSpatialIndex)$' \
+            -run '^(TestMigrationsApplyToFreshDatabaseDB|TestVoucherSearchRetainsTrigramIndexUnderGenericPlan|TestMarketMapFractionalViewportEndpointDB|TestRegionalAuthorityUpgradeDB|TestRegionalAuthorityDB|TestRegionCoverageUsesSpatialIndex|TestVoucherTermsHistoryDB|TestPoolTermsHistoryDB|TestResourceTermsRoundTripDB|TestVoucherDetailCarriesTermsAndTags)$' \
             -count=1 -json -timeout 300s | tee /tmp/discovery-tests.jsonl
           jq -e -s '
             any(.[]; .Action == "pass" and .Test == "TestMigrationsApplyToFreshDatabaseDB") and
@@ -82,5 +82,9 @@ jobs:
             any(.[]; .Action == "pass" and .Test == "TestRegionalAuthorityUpgradeDB") and
             any(.[]; .Action == "pass" and .Test == "TestRegionalAuthorityDB") and
             any(.[]; .Action == "pass" and .Test == "TestRegionCoverageUsesSpatialIndex") and
+            any(.[]; .Action == "pass" and .Test == "TestVoucherTermsHistoryDB") and
+            any(.[]; .Action == "pass" and .Test == "TestPoolTermsHistoryDB") and
+            any(.[]; .Action == "pass" and .Test == "TestResourceTermsRoundTripDB") and
+            any(.[]; .Action == "pass" and .Test == "TestVoucherDetailCarriesTermsAndTags") and
             all(.[]; .Action != "skip")
           ' /tmp/discovery-tests.jsonl
