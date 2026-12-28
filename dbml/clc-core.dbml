@@ -365,6 +365,17 @@ Table "vouchers" {
   }
 }
 
+Table "voucher_terms_history" {
+  "id" int8 [pk, increment]
+  "voucher_id" int4 [not null]
+  "terms" text
+  "replaced_at" timestamptz [not null, default: `clock_timestamp()`]
+
+  Indexes {
+    (voucher_id, id) [type: btree, name: "voucher_terms_history_voucher_idx"]
+  }
+}
+
 Table "voucher_tags" {
   "voucher_id" int4 [not null]
   "tag_value" text [not null]
@@ -423,6 +434,17 @@ Table "pools" {
   Indexes {
     (chain_id, address) [type: btree, unique, name: "pools_chain_id_address_key"]
     (chain_id, `lower(address)`) [type: btree, unique, name: "pools_chain_address_lower_key"]
+  }
+}
+
+Table "pool_terms_history" {
+  "id" int8 [pk, increment]
+  "pool_id" int4 [not null]
+  "terms" text
+  "replaced_at" timestamptz [not null, default: `clock_timestamp()`]
+
+  Indexes {
+    (pool_id, id) [type: btree, name: "pool_terms_history_pool_idx"]
   }
 }
 
@@ -906,6 +928,9 @@ Ref "upgrade_meta_otx_id_fkey":"otx"."id" < "upgrade_meta"."otx_id"
 Ref "user_deployments_user_id_fkey":"users"."id" < "user_deployments"."user_id" [delete: cascade]
 
 Ref "users_default_voucher_id_fkey":"vouchers"."id" < "users"."default_voucher_id"
+
+Ref "voucher_terms_history_voucher_id_fkey":"vouchers"."id" < "voucher_terms_history"."voucher_id" [delete: cascade]
+Ref "pool_terms_history_pool_id_fkey":"pools"."id" < "pool_terms_history"."pool_id" [delete: cascade]
 
 Ref "voucher_tags_tag_value_fkey":"token_tag"."value" < "voucher_tags"."tag_value"
 
